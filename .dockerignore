@@ -1,0 +1,32 @@
+# Mengabaikan direktori dependensi, hasil build, dan repositori kontrol versi
+node_modules
+.next
+out
+build
+.git
+.gitignore
+.github
+
+# Mengabaikan konfigurasi kontainer dan file definisi build agar cache layer tetap optimal
+Dockerfile*
+compose*.yaml
+compose*.yml
+.dockerignore
+
+# Mengabaikan file log, konfigurasi environment sensitif, dan dokumentasi
+*.log
+.env*
+*.md
+README*
+docs
+coverage
+*.tsbuildinfo
+
+# Mengabaikan file sementara sistem operasi dan editor
+.DS_Store
+.vscode
+.idea
+*.swp
+*.swo
+tmp
+temp

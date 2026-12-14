@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Menonaktifkan animasi gerakan, scroll halus, dan transisi spasial saat pengguna memilih pengurangan gerak sistem. */
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity !important;
+    }
+  }
+}
