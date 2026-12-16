@@ -3,7 +3,9 @@
 import type { ReactNode } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { useDismissibleLayer } from "@/components/useDismissibleLayer";
+import { formatTemplate } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type { BlueprintInspectionData } from "@/lib/three/types";
 
@@ -44,10 +46,7 @@ function isCanvas3DTarget(target: Node): boolean {
   if (typeof HTMLCanvasElement !== "undefined" && target instanceof HTMLCanvasElement) {
     return true;
   }
-  return (
-    target instanceof Element &&
-    target.closest('[aria-label="Kanvas visualisasi 3D kantor newagy-studio"]') !== null
-  );
+  return target instanceof Element && target.closest('[data-office-canvas="true"]') !== null;
 }
 
 const BLUEPRINT_DISMISS_OPTIONS = {
@@ -66,6 +65,7 @@ export function BlueprintControlMenu({
   onCloseHud,
   onClearPin,
 }: Readonly<BlueprintControlMenuProps>): ReactNode {
+  const { t } = useLocale();
   const hudId = useId();
   const [isCopied, setIsCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -130,12 +130,16 @@ export function BlueprintControlMenu({
       {isActive && isHudOpen && (
         <section
           id={hudId}
-          aria-label="HUD Inspeksi Mode Blueprint"
+          aria-label={t.floating.blueprint.hudAriaLabel}
           className="absolute bottom-full left-0 z-20 mb-2 w-[min(21rem,calc(100vw-2rem))] rounded-xl border border-dark_teal-900 bg-mint_cream-900/95 p-3.5 shadow-lg backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/95"
         >
           <div aria-live="polite" className="sr-only">
             {inspection?.isPinned
-              ? `Sel terkunci ${inspection.cellCode} pada area ${inspection.areaName}, objek ${inspection.objectName}`
+              ? formatTemplate(t.floating.blueprint.pinnedAnnouncementTemplate, {
+                  code: inspection.cellCode,
+                  area: inspection.areaName,
+                  object: inspection.objectName,
+                })
               : ""}
           </div>
 
@@ -145,7 +149,7 @@ export function BlueprintControlMenu({
                 icon={DASHBOARD_ICONS.blueprint}
                 className="h-3.5 w-3.5 text-strong_cyan-200 dark:text-strong_cyan-500"
               />
-              <span>Inspeksi Blueprint</span>
+              <span>{t.floating.blueprint.hudTitle}</span>
             </div>
             <div className="flex items-center gap-1.5">
               {inspection && (
@@ -160,13 +164,17 @@ export function BlueprintControlMenu({
                     icon={inspection.isPinned ? DASHBOARD_ICONS.pin : DASHBOARD_ICONS.statusDot}
                     className="h-2.5 w-2.5"
                   />
-                  <span>{inspection.isPinned ? "Terkunci" : "Hover"}</span>
+                  <span>
+                    {inspection.isPinned
+                      ? t.floating.blueprint.pinnedBadge
+                      : t.floating.blueprint.hoverBadge}
+                  </span>
                 </span>
               )}
               <button
                 type="button"
                 onClick={onCloseHud}
-                aria-label="Tutup HUD Inspeksi Blueprint"
+                aria-label={t.floating.blueprint.closeHudAriaLabel}
                 className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
               >
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3.5 w-3.5" />
@@ -176,12 +184,14 @@ export function BlueprintControlMenu({
 
           {!inspection ? (
             <p className="rounded-lg border border-dark_teal-700/40 bg-dark_teal-900/40 p-2.5 text-xs leading-relaxed text-dark_teal-400 dark:border-dark_teal-600/50 dark:bg-dark_teal-300 dark:text-dark_teal-900">
-              Arahkan kursor / klik objek pada kanvas 3D
+              {t.floating.blueprint.emptyHint}
             </p>
           ) : (
             <div className="flex flex-col gap-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-2.5 py-2 dark:border-dark_teal-400 dark:bg-dark_teal-300">
-                <span className="text-dark_teal-500 dark:text-dark_teal-800">Kode Kotak</span>
+                <span className="text-dark_teal-500 dark:text-dark_teal-800">
+                  {t.floating.blueprint.cellCodeLabel}
+                </span>
                 <span className="font-mono text-sm font-bold tracking-wide text-dark_teal-100 dark:text-mint_cream-500">
                   {inspection.cellCode}
                 </span>
@@ -190,7 +200,7 @@ export function BlueprintControlMenu({
               <div className="grid grid-cols-3 gap-1.5">
                 <div className="rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-2 py-1.5 dark:border-dark_teal-400 dark:bg-dark_teal-300">
                   <p className="text-[0.65rem] font-medium text-dark_teal-500 dark:text-dark_teal-800">
-                    X
+                    {t.floating.blueprint.axisX}
                   </p>
                   <p className="font-mono font-semibold text-dark_teal-100 dark:text-mint_cream-500">
                     {formatCoord(inspection.x)}
@@ -198,7 +208,7 @@ export function BlueprintControlMenu({
                 </div>
                 <div className="rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-2 py-1.5 dark:border-dark_teal-400 dark:bg-dark_teal-300">
                   <p className="text-[0.65rem] font-medium text-dark_teal-500 dark:text-dark_teal-800">
-                    Y
+                    {t.floating.blueprint.axisY}
                   </p>
                   <p className="font-mono font-semibold text-dark_teal-100 dark:text-mint_cream-500">
                     {formatCoord(inspection.y)}
@@ -206,7 +216,7 @@ export function BlueprintControlMenu({
                 </div>
                 <div className="rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-2 py-1.5 dark:border-dark_teal-400 dark:bg-dark_teal-300">
                   <p className="text-[0.65rem] font-medium text-dark_teal-500 dark:text-dark_teal-800">
-                    Z
+                    {t.floating.blueprint.axisZ}
                   </p>
                   <p className="font-mono font-semibold text-dark_teal-100 dark:text-mint_cream-500">
                     {formatCoord(inspection.z)}
@@ -216,13 +226,17 @@ export function BlueprintControlMenu({
 
               <div className="flex flex-col gap-1 rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-2.5 py-2 dark:border-dark_teal-400 dark:bg-dark_teal-300">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dark_teal-500 dark:text-dark_teal-800">Area</span>
+                  <span className="text-dark_teal-500 dark:text-dark_teal-800">
+                    {t.floating.blueprint.areaLabel}
+                  </span>
                   <span className="truncate font-semibold text-dark_teal-100 dark:text-mint_cream-500">
                     {inspection.areaName}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-dark_teal-500 dark:text-dark_teal-800">Objek</span>
+                  <span className="text-dark_teal-500 dark:text-dark_teal-800">
+                    {t.floating.blueprint.objectLabel}
+                  </span>
                   <span
                     title={inspection.objectName}
                     className="truncate font-semibold text-dark_teal-100 dark:text-mint_cream-500"
@@ -242,7 +256,9 @@ export function BlueprintControlMenu({
                     icon={isCopied ? DASHBOARD_ICONS.check : DASHBOARD_ICONS.copy}
                     className="h-3 w-3 shrink-0"
                   />
-                  <span aria-live="polite">{isCopied ? "Tersalin" : "Salin"}</span>
+                  <span aria-live="polite">
+                    {isCopied ? t.common.actions.copied : t.common.actions.copy}
+                  </span>
                 </button>
 
                 {inspection.isPinned && (
@@ -252,7 +268,7 @@ export function BlueprintControlMenu({
                     className="inline-flex min-h-[2.75rem] flex-1 items-center justify-center gap-1.5 rounded-lg border border-grapefruit_pink-500/50 bg-grapefruit_pink-900/40 px-2.5 py-1.5 text-xs font-medium text-grapefruit_pink-200 transition-colors hover:bg-grapefruit_pink-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-grapefruit_pink-500/50 dark:bg-grapefruit_pink-100/30 dark:text-grapefruit_pink-500 dark:hover:bg-grapefruit_pink-100/50"
                   >
                     <FontAwesomeIcon icon={DASHBOARD_ICONS.unlock} className="h-3 w-3 shrink-0" />
-                    <span>Lepas Kunci</span>
+                    <span>{t.floating.blueprint.unpinButton}</span>
                   </button>
                 )}
               </div>
@@ -273,7 +289,11 @@ export function BlueprintControlMenu({
             icon={DASHBOARD_ICONS.statusDot}
             className="h-2 w-2 text-strong_cyan-200 dark:text-strong_cyan-500"
           />
-          <span>{inspection ? `Blueprint: ${inspection.cellCode}` : "Buka HUD Blueprint"}</span>
+          <span>
+            {inspection
+              ? formatTemplate(t.floating.blueprint.hudCodeTemplate, { code: inspection.cellCode })
+              : t.floating.blueprint.openHudButton}
+          </span>
         </button>
       )}
 
@@ -290,7 +310,7 @@ export function BlueprintControlMenu({
         }`}
       >
         <FontAwesomeIcon icon={DASHBOARD_ICONS.blueprint} className="h-4 w-4 shrink-0" />
-        <span>Mode Blueprint</span>
+        <span>{t.floating.blueprint.toggleButton}</span>
       </button>
     </div>
   );

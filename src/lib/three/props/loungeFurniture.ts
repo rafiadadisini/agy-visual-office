@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { AREA_BOUNDS, FLOOR_SURFACE_Y } from "@/lib/three/area";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import {
   getSharedBoxGeometry,
   getSharedCylinderGeometry,
@@ -80,20 +81,20 @@ export interface LoungeStrollPoint {
  * Menyediakan daftar 14 titik walkable di seluruh penjuru lounge area untuk rute jalan santai fleksibel berbasis A*.
  */
 export const LOUNGE_STROLL_POINTS: readonly LoungeStrollPoint[] = [
-  { x: 27.6, z: -7.2, rotationY: Math.PI, label: "Dekat Rak Buku Utara" },
-  { x: 16.0, z: -5.8, rotationY: Math.PI / 2, label: "Sisi Area Game Barat" },
-  { x: 22.8, z: -5.8, rotationY: -Math.PI / 2, label: "Sisi Area Game Timur" },
-  { x: 15.6, z: -1.5, rotationY: Math.PI / 2, label: "Dekat Koridor Utara" },
-  { x: 15.6, z: 1.5, rotationY: Math.PI / 2, label: "Dekat Koridor Selatan" },
-  { x: 19.2, z: -1.0, rotationY: 0, label: "Zona Tengah Barat" },
-  { x: 23.4, z: 0.8, rotationY: -Math.PI / 4, label: "Zona Tengah Timur" },
-  { x: 30.2, z: -2.0, rotationY: -Math.PI / 2, label: "Dekat Jendela Timur Utara" },
-  { x: 30.2, z: 0.8, rotationY: -Math.PI / 2, label: "Dekat Jendela Timur Selatan" },
-  { x: 25.0, z: -2.2, rotationY: Math.PI / 4, label: "Zona Baca Selatan" },
-  { x: 24.8, z: 2.4, rotationY: Math.PI / 3, label: "Dekat Sofa Utara" },
-  { x: 24.8, z: 6.8, rotationY: Math.PI * 0.75, label: "Dekat Sofa Selatan" },
-  { x: 22.2, z: 6.8, rotationY: -Math.PI * 0.75, label: "Dekat Meja Makan Selatan" },
-  { x: 15.8, z: 2.6, rotationY: -Math.PI / 3, label: "Dekat Pantry Barat" },
+  { x: 27.6, z: -7.2, rotationY: Math.PI, label: "Near North Bookshelf" },
+  { x: 16.0, z: -5.8, rotationY: Math.PI / 2, label: "West Game Area Side" },
+  { x: 22.8, z: -5.8, rotationY: -Math.PI / 2, label: "East Game Area Side" },
+  { x: 15.6, z: -1.5, rotationY: Math.PI / 2, label: "Near North Corridor" },
+  { x: 15.6, z: 1.5, rotationY: Math.PI / 2, label: "Near South Corridor" },
+  { x: 19.2, z: -1.0, rotationY: 0, label: "Center West Zone" },
+  { x: 23.4, z: 0.8, rotationY: -Math.PI / 4, label: "Center East Zone" },
+  { x: 30.2, z: -2.0, rotationY: -Math.PI / 2, label: "Near Northeast Window" },
+  { x: 30.2, z: 0.8, rotationY: -Math.PI / 2, label: "Near Southeast Window" },
+  { x: 25.0, z: -2.2, rotationY: Math.PI / 4, label: "South Reading Zone" },
+  { x: 24.8, z: 2.4, rotationY: Math.PI / 3, label: "Near North Sofa" },
+  { x: 24.8, z: 6.8, rotationY: Math.PI * 0.75, label: "Near South Sofa" },
+  { x: 22.2, z: 6.8, rotationY: -Math.PI * 0.75, label: "Near South Dining Table" },
+  { x: 15.8, z: 2.6, rotationY: -Math.PI / 3, label: "Near West Pantry" },
 ];
 
 /**
@@ -105,8 +106,7 @@ function createLoungePantry(
   ceramicMat: THREE.MeshStandardMaterial,
   darkMat: THREE.MeshStandardMaterial,
 ): THREE.Group {
-  const pantry = new THREE.Group();
-  pantry.name = "Pantry Lounge";
+  const pantry = tagBlueprintObject(new THREE.Group(), { key: "loungePantry" });
 
   const centerZ = 4.8;
   const cabinetDepth = 0.7;
@@ -225,29 +225,34 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   const westWallInnerX = AREA_BOUNDS.lounge.minX + 0.11;
 
   // Menempatkan sofa panjang di sisi barat meja kopi menghadap ke arah timur (+X) menuju TV dinding
-  const sofaBase = new THREE.Mesh(getSharedBoxGeometry(0.86, 0.45, 3.4), fabricMat);
-  sofaBase.name = "Sofa Lounge";
+  const sofaBase = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(0.86, 0.45, 3.4), fabricMat),
+    { key: "loungeSofa" },
+  );
   sofaBase.position.set(26.4, FLOOR_SURFACE_Y + 0.225, 4.2);
   sofaBase.castShadow = true;
   lounge.add(sofaBase);
 
-  const sofaBack = new THREE.Mesh(getSharedBoxGeometry(0.24, 0.62, 3.4), fabricMat);
-  sofaBack.name = "Sofa Lounge";
+  const sofaBack = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(0.24, 0.62, 3.4), fabricMat),
+    { key: "loungeSofa" },
+  );
   sofaBack.position.set(26.07, FLOOR_SURFACE_Y + 0.66, 4.2);
   sofaBack.castShadow = true;
   lounge.add(sofaBack);
 
   const armGeom = getSharedBoxGeometry(0.86, 0.42, 0.24);
   for (const armZ of [2.62, 5.78]) {
-    const armrest = new THREE.Mesh(armGeom, fabricMat);
-    armrest.name = "Sofa Lounge";
+    const armrest = tagBlueprintObject(new THREE.Mesh(armGeom, fabricMat), { key: "loungeSofa" });
     armrest.position.set(26.4, FLOOR_SURFACE_Y + 0.5, armZ);
     lounge.add(armrest);
   }
 
   // Menempatkan meja kopi dan dua cangkir di zona timur selatan lounge area
-  const coffeeTable = new THREE.Mesh(getSharedBoxGeometry(1.0, 0.08, 2.1), woodMat);
-  coffeeTable.name = "Meja Kopi Lounge";
+  const coffeeTable = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(1.0, 0.08, 2.1), woodMat),
+    { key: "loungeCoffeeTable" },
+  );
   coffeeTable.position.set(28.65, FLOOR_SURFACE_Y + 0.42, 4.2);
   coffeeTable.castShadow = true;
   lounge.add(coffeeTable);
@@ -259,16 +264,16 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
     [-0.38, 0.85],
     [0.38, 0.85],
   ]) {
-    const leg = new THREE.Mesh(coffeeLegGeom, darkMat);
-    leg.name = "Meja Kopi Lounge";
+    const leg = tagBlueprintObject(new THREE.Mesh(coffeeLegGeom, darkMat), {
+      key: "loungeCoffeeTable",
+    });
     leg.position.set(28.65 + lx, FLOOR_SURFACE_Y + 0.2, 4.2 + lz);
     lounge.add(leg);
   }
 
   const coffeeMugGeom = getSharedCylinderGeometry(0.07, 0.06, 0.14, 10);
   for (const mugZ of [3.7, 4.65]) {
-    const mug = new THREE.Mesh(coffeeMugGeom, ceramicMat);
-    mug.name = "Cangkir Kopi";
+    const mug = tagBlueprintObject(new THREE.Mesh(coffeeMugGeom, ceramicMat), { key: "coffeeMug" });
     mug.position.set(28.65, FLOOR_SURFACE_Y + 0.53, mugZ);
     lounge.add(mug);
   }
@@ -276,8 +281,10 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   // Membuat rak buku menempel presisi pada dinding dalam utara lounge area beserta koleksi buku
   const shelfDepth = 0.45;
   const shelfCenterZ = northWallInnerZ + shelfDepth / 2;
-  const shelf = new THREE.Mesh(getSharedBoxGeometry(2.4, 2.0, shelfDepth), woodMat);
-  shelf.name = "Rak Buku Lounge";
+  const shelf = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(2.4, 2.0, shelfDepth), woodMat),
+    { key: "loungeBookshelf" },
+  );
   shelf.position.set(27.6, FLOOR_SURFACE_Y + 1.0, shelfCenterZ);
   shelf.castShadow = true;
   lounge.add(shelf);
@@ -285,11 +292,13 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   const bookColors = [0xb45309, 0x0f766e, 0x1d4ed8, 0x9f1239, 0x4d7c0f, 0x6d28d9];
   const bookGeom = getSharedBoxGeometry(0.28, 0.36, 0.3);
   for (let i = 0; i < 6; i += 1) {
-    const book = new THREE.Mesh(
-      bookGeom,
-      getSharedStandardMaterial({ color: bookColors[i], roughness: 0.7 }),
+    const book = tagBlueprintObject(
+      new THREE.Mesh(
+        bookGeom,
+        getSharedStandardMaterial({ color: bookColors[i], roughness: 0.7 }),
+      ),
+      { key: "loungeBookshelf" },
     );
-    book.name = "Rak Buku Lounge";
     book.position.set(26.75 + i * 0.34, FLOOR_SURFACE_Y + 1.4, shelfCenterZ + 0.09);
     lounge.add(book);
   }
@@ -298,20 +307,21 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   const readingSeatGeom = getSharedBoxGeometry(0.76, 0.42, 0.56);
   const readingBackGeom = getSharedBoxGeometry(0.76, 0.38, 0.12);
   for (const seatSlot of LOUNGE_ACTIVITY_SLOTS.reading_book) {
-    const readingChair = new THREE.Group();
-    readingChair.name = "Kursi Baca Lounge";
+    const readingChair = tagBlueprintObject(new THREE.Group(), { key: "loungeReadingChair" });
     readingChair.position.set(seatSlot.x, FLOOR_SURFACE_Y, seatSlot.z);
     readingChair.rotation.y = seatSlot.rotationY;
 
-    const readingSeat = new THREE.Mesh(readingSeatGeom, fabricMat);
-    readingSeat.name = "Kursi Baca Lounge";
+    const readingSeat = tagBlueprintObject(new THREE.Mesh(readingSeatGeom, fabricMat), {
+      key: "loungeReadingChair",
+    });
     readingSeat.position.set(0, 0.21, 0);
     readingSeat.castShadow = true;
     readingSeat.receiveShadow = true;
     readingChair.add(readingSeat);
 
-    const readingBack = new THREE.Mesh(readingBackGeom, fabricMat);
-    readingBack.name = "Kursi Baca Lounge";
+    const readingBack = tagBlueprintObject(new THREE.Mesh(readingBackGeom, fabricMat), {
+      key: "loungeReadingChair",
+    });
     readingBack.position.set(0, 0.56, -0.22);
     readingBack.castShadow = true;
     readingBack.receiveShadow = true;
@@ -321,20 +331,26 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   }
 
   // Menempatkan TV video game, kabinet, konsol, dan beanbag bermain game di sisi barat utara lounge area
-  const tvCabinet = new THREE.Mesh(getSharedBoxGeometry(2.5, 0.52, 0.55), woodMat);
-  tvCabinet.name = "Kabinet TV Game";
+  const tvCabinet = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(2.5, 0.52, 0.55), woodMat),
+    { key: "gameTvCabinet" },
+  );
   tvCabinet.position.set(19.2, FLOOR_SURFACE_Y + 0.26, -8.45);
   tvCabinet.castShadow = true;
   tvCabinet.receiveShadow = true;
   lounge.add(tvCabinet);
 
-  const consoleBox = new THREE.Mesh(getSharedBoxGeometry(0.42, 0.1, 0.32), darkMat);
-  consoleBox.name = "Konsol Game";
+  const consoleBox = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(0.42, 0.1, 0.32), darkMat),
+    { key: "gameConsole" },
+  );
   consoleBox.position.set(19.2, FLOOR_SURFACE_Y + 0.57, -8.41);
   lounge.add(consoleBox);
 
-  const tvFrame = new THREE.Mesh(getSharedBoxGeometry(2.0, 1.15, 0.1), darkMat);
-  tvFrame.name = "TV Game Lounge";
+  const tvFrame = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(2.0, 1.15, 0.1), darkMat),
+    { key: "loungeGameTv" },
+  );
   tvFrame.position.set(19.2, FLOOR_SURFACE_Y + 1.18, -8.5);
   tvFrame.castShadow = true;
   lounge.add(tvFrame);
@@ -352,16 +368,19 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
     polygonOffsetUnits: -1,
   });
 
-  const tvDisplay = new THREE.Mesh(getSharedPlaneGeometry(1.84, 1.0), gameTvMaterial);
-  tvDisplay.name = "TV Game Lounge";
+  const tvDisplay = tagBlueprintObject(
+    new THREE.Mesh(getSharedPlaneGeometry(1.84, 1.0), gameTvMaterial),
+    { key: "loungeGameTv" },
+  );
   tvDisplay.position.set(19.2, FLOOR_SURFACE_Y + 1.18, -8.44);
   lounge.add(tvDisplay);
 
   const beanbagGeom = getSharedCylinderGeometry(0.32, 0.38, 0.34, 12);
   const beanbagMat = getSharedStandardMaterial({ color: 0xc27849, roughness: 0.9 });
   for (const xSeat of [18.5, 19.9]) {
-    const beanbag = new THREE.Mesh(beanbagGeom, beanbagMat);
-    beanbag.name = "Beanbag Game";
+    const beanbag = tagBlueprintObject(new THREE.Mesh(beanbagGeom, beanbagMat), {
+      key: "gameBeanbag",
+    });
     beanbag.position.set(xSeat, FLOOR_SURFACE_Y + 0.17, -5.45);
     beanbag.castShadow = true;
     lounge.add(beanbag);
@@ -371,8 +390,10 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   lounge.add(createLoungePantry(westWallInnerX, woodMat, ceramicMat, darkMat));
 
   // Membuat sudut makan santai terdiri atas meja makan, 6 kursi makan, dan 6 piring
-  const diningTable = new THREE.Mesh(getSharedBoxGeometry(2.6, 0.08, 1.25), woodMat);
-  diningTable.name = "Meja Makan Lounge";
+  const diningTable = tagBlueprintObject(
+    new THREE.Mesh(getSharedBoxGeometry(2.6, 0.08, 1.25), woodMat),
+    { key: "loungeDiningTable" },
+  );
   diningTable.position.set(18.8, FLOOR_SURFACE_Y + 0.74, 4.4);
   diningTable.castShadow = true;
   lounge.add(diningTable);
@@ -384,8 +405,9 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
     [-1.15, 0.5],
     [1.15, 0.5],
   ]) {
-    const leg = new THREE.Mesh(diningLegGeom, darkMat);
-    leg.name = "Meja Makan Lounge";
+    const leg = tagBlueprintObject(new THREE.Mesh(diningLegGeom, darkMat), {
+      key: "loungeDiningTable",
+    });
     leg.position.set(18.8 + lx, FLOOR_SURFACE_Y + 0.36, 4.4 + lz);
     lounge.add(leg);
   }
@@ -394,19 +416,20 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
   const diningBackGeom = getSharedBoxGeometry(0.46, 0.42, 0.06);
   const diningChairLegGeom = getSharedBoxGeometry(0.05, 0.42, 0.05);
   for (const chairSlot of LOUNGE_ACTIVITY_SLOTS.eating) {
-    const chairGroup = new THREE.Group();
-    chairGroup.name = "Kursi Makan Lounge";
+    const chairGroup = tagBlueprintObject(new THREE.Group(), { key: "loungeDiningChair" });
     chairGroup.position.set(chairSlot.x, FLOOR_SURFACE_Y, chairSlot.z);
     chairGroup.rotation.y = chairSlot.rotationY;
 
-    const chairSeat = new THREE.Mesh(diningSeatGeom, fabricMat);
-    chairSeat.name = "Kursi Makan Lounge";
+    const chairSeat = tagBlueprintObject(new THREE.Mesh(diningSeatGeom, fabricMat), {
+      key: "loungeDiningChair",
+    });
     chairSeat.position.set(0, 0.43, 0);
     chairSeat.castShadow = true;
     chairGroup.add(chairSeat);
 
-    const chairBack = new THREE.Mesh(diningBackGeom, woodMat);
-    chairBack.name = "Kursi Makan Lounge";
+    const chairBack = tagBlueprintObject(new THREE.Mesh(diningBackGeom, woodMat), {
+      key: "loungeDiningChair",
+    });
     chairBack.position.set(0, 0.65, -0.2);
     chairBack.castShadow = true;
     chairGroup.add(chairBack);
@@ -417,8 +440,9 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
       [-0.18, 0.18],
       [0.18, 0.18],
     ]) {
-      const chairLeg = new THREE.Mesh(diningChairLegGeom, darkMat);
-      chairLeg.name = "Kursi Makan Lounge";
+      const chairLeg = tagBlueprintObject(new THREE.Mesh(diningChairLegGeom, darkMat), {
+        key: "loungeDiningChair",
+      });
       chairLeg.position.set(clx, 0.21, clz);
       chairGroup.add(chairLeg);
     }
@@ -435,8 +459,9 @@ export function createLoungeFurniture(gameScreenTexture: THREE.Texture): {
     [18.8, 4.7],
     [19.6, 4.7],
   ]) {
-    const plate = new THREE.Mesh(plateGeom, ceramicMat);
-    plate.name = "Piring Makan";
+    const plate = tagBlueprintObject(new THREE.Mesh(plateGeom, ceramicMat), {
+      key: "diningPlate",
+    });
     plate.position.set(px, FLOOR_SURFACE_Y + 0.8, pz);
     lounge.add(plate);
   }

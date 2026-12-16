@@ -1,11 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
-  <!-- Menampilkan ikon Newagy Dash dengan kotak membulat, kubus 3D isometrik, dan titik status aktif -->
+  <!-- Menampilkan ikon AGY Visual Office dengan kotak membulat, grid blueprint, prisma kantor 3D isometrik, dan titik status runtime aktif -->
   <rect x="2" y="2" width="60" height="60" rx="14" fill="#1a535c" stroke="#4ecdc4" stroke-width="2" />
-  <g stroke="#123a40" stroke-width="1.2" stroke-linejoin="round">
-    <polygon points="32,15 48,24 32,33 16,24" fill="#f7fff7" />
-    <polygon points="16,24 32,33 32,51 16,42" fill="#4ecdc4" />
-    <polygon points="48,24 48,42 32,51 32,33" fill="#2c7a82" />
+  <g stroke="#2c7a82" stroke-width="1" opacity="0.6">
+    <path d="M12 42 L32 53 L52 42" />
+    <path d="M16 38 L32 47 L48 38" />
   </g>
-  <polyline points="48,24 48,42 32,51" stroke="#4ecdc4" stroke-width="1" stroke-linejoin="round" opacity="0.55" />
+  <g stroke="#123a40" stroke-width="1.2" stroke-linejoin="round">
+    <polygon points="32,13 48,22 48,40 32,49 16,40 16,22" fill="#2c7a82" />
+    <polygon points="32,13 48,22 32,31 16,22" fill="#f7fff7" />
+    <polygon points="16,22 32,31 32,49 16,40" fill="#4ecdc4" />
+    <polygon points="48,22 48,40 32,49 32,31" fill="#2c7a82" />
+  </g>
+  <path d="M25 22 L32 18 L39 22" stroke="#1a535c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
   <circle cx="50" cy="14" r="4.5" fill="#ffe66d" stroke="#1a535c" stroke-width="1.5" />
 </svg>

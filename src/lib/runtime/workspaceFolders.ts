@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { directoryExists, formatWibTimestamp, getWorkspaceMountPath } from "./format";
+import { directoryExists, getWorkspaceMountPath } from "./format";
 import { getRuntimeConfig } from "./runtimeConfig";
 import { createTtlCache } from "./ttlCache";
 import type {
@@ -12,8 +12,18 @@ import type {
 } from "./types";
 
 const EXCLUDED_FOLDERS = new Set<string>([".agents", ".creadentials", ".git"]);
-const ALLOWED_ROOT_SYMLINK_FOLDERS = new Set<string>(["storage"]);
 const WORKSPACE_WATCH_DEBOUNCE_MS = 120;
+const DOCS_FOLDER_NAMES = new Set<string>(["docs", "doc", "documentation"]);
+const CODE_CONTAINER_FOLDER_NAMES = new Set<string>([
+  "project",
+  "projects",
+  "src",
+  "app",
+  "apps",
+  "packages",
+  "scripts",
+  "lib",
+]);
 
 interface SharedWorkspaceWatcher {
   watcher: FSWatcher;
@@ -24,21 +34,24 @@ interface SharedWorkspaceWatcher {
 
 const sharedWorkspaceWatchers = new Map<string, SharedWorkspaceWatcher>();
 
-const WORKSPACE_FOLDER_KIND_MAP: Record<string, WorkspaceFolderKind> = {
-  "wiki-memory": "wiki_memory",
-  "wiki-knowledge": "wiki_knowledge",
-  "wiki-glosarium": "wiki_glosarium",
-  trash: "trash",
-  "newagy-dash": "code",
-  project: "code",
-  scripts: "code",
-};
-
 /**
- * Memetakan nama folder root workspace menjadi kategori peran WorkspaceFolderKind.
+ * Memetakan nama folder dan kepemilikan repositori Git menjadi kategori peran WorkspaceFolderKind secara generik.
  */
-export function resolveWorkspaceFolderKind(name: string): WorkspaceFolderKind {
-  return WORKSPACE_FOLDER_KIND_MAP[name] ?? "workspace";
+export function resolveWorkspaceFolderKind(
+  name: string,
+  options: { hasDirectGit?: boolean; hasChildGitRepo?: boolean } = {},
+): WorkspaceFolderKind {
+  const normalized = name.trim().toLowerCase();
+  if (normalized === "trash") return "trash";
+  if (DOCS_FOLDER_NAMES.has(normalized)) return "docs";
+  if (
+    CODE_CONTAINER_FOLDER_NAMES.has(normalized) ||
+    Boolean(options.hasDirectGit) ||
+    Boolean(options.hasChildGitRepo)
+  ) {
+    return "code";
+  }
+  return "workspace";
 }
 
 /**
@@ -53,7 +66,6 @@ export function createEmptyWorkspaceGitSummary(): WorkspaceGitSummary {
     lastCommitHash: null,
     lastCommitMessage: null,
     lastCommitAt: null,
-    lastCommitAtWib: null,
   };
 }
 
@@ -105,22 +117,26 @@ async function loadWorkspaceFolders(workspacePath: string): Promise<WorkspaceFol
         if (!realTarget) return null;
 
         const insideRoot = isResolvedPathInsideRoot(resolvedRoot, realTarget);
-        if (!insideRoot && !(entry.isSymbolicLink() && ALLOWED_ROOT_SYMLINK_FOLDERS.has(name))) {
+        if (!insideRoot) {
           return null;
         }
 
         const info = await stat(realTarget).catch(() => null);
         if (!info?.isDirectory()) return null;
 
-        const itemCount = await countTopLevelItems(realTarget);
+        const [itemCount, hasDirectGit] = await Promise.all([
+          countTopLevelItems(realTarget),
+          stat(path.join(realTarget, ".git"))
+            .then(() => true)
+            .catch(() => false),
+        ]);
         const updatedAt = info.mtime.toISOString();
         return {
           name,
           relativePath: `./${name}`,
           updatedAt,
-          updatedAtWib: formatWibTimestamp(info.mtime),
           itemCount,
-          kind: resolveWorkspaceFolderKind(name),
+          kind: resolveWorkspaceFolderKind(name, { hasDirectGit }),
           git: createEmptyWorkspaceGitSummary(),
           manualActivityActive: false,
           lastActivitySource: null,

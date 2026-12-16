@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
+import { LogsEmptyFilterState } from "@/components/monitoring/LogsEmptyFilterState";
 import {
   MonitoringPagination,
   paginateMonitoringItems,
@@ -10,10 +12,11 @@ import {
 import { RuntimeMetaBar } from "@/components/monitoring/RuntimeMetaBar";
 import { RuntimeStatusGuard } from "@/components/monitoring/RuntimeStatusGuard";
 import {
+  formatLocalTimestamp,
   formatNumberId,
-  formatTimestampWib,
   getStatusPillClass,
 } from "@/components/monitoring/runtimeViewUtils";
+import { formatTemplate } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type { HistoryEntry } from "@/lib/runtime/types";
 import { useRuntimeStream } from "@/lib/runtime/useRuntimeStream";
@@ -40,6 +43,8 @@ function getStatusButtonClass(isActive: boolean): string {
  * Merender tampilan daftar riwayat aktivitas workspace real-time dengan filter status, pencarian, dan pagination.
  */
 export function HistoryView(): ReactNode {
+  const { locale, t } = useLocale();
+  const historyText = t.history;
   const { snapshot, isLoading, streamError } = useRuntimeStream();
   const [selectedStatus, setSelectedStatus] = useState<string>(ALL_STATUS_KEY);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -124,24 +129,21 @@ export function HistoryView(): ReactNode {
         isLoading={isLoading}
         streamError={streamError}
         isEmpty={!snapshot?.history.available || entries.length === 0}
-        waitingTitle="Memuat Riwayat Aktivitas Workspace"
-        waitingDescription="Sistem sedang membaca daftar riwayat aktivitas aktual dari runtime workspace."
-        errorTitle="Koneksi Riwayat Aktivitas Terputus"
-        errorFallbackDescription="Backend tidak dapat mengakses data riwayat aktivitas saat ini."
-        emptyTitle="Belum Ada Riwayat Aktivitas"
-        emptyDescription={
-          snapshot?.history.note ??
-          "Belum ditemukan catatan riwayat aktivitas pada sumber runtime workspace."
-        }
+        waitingTitle={historyText.waitingTitle}
+        waitingDescription={historyText.waitingDescription}
+        errorTitle={historyText.errorTitle}
+        errorFallbackDescription={historyText.errorFallbackDescription}
+        emptyTitle={historyText.emptyTitle}
+        emptyDescription={snapshot?.history.note ?? historyText.emptyDescriptionFallback}
       >
         <section
-          aria-label="Filter dan pencarian riwayat aktivitas"
+          aria-label={historyText.filterAriaLabel}
           className="flex flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90 sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-dark_teal-500 dark:text-dark_teal-800">
               <FontAwesomeIcon icon={DASHBOARD_ICONS.filter} className="h-3 w-3" />
-              <span>Status:</span>
+              <span>{historyText.statusLabel}</span>
             </span>
             <button
               type="button"
@@ -149,7 +151,9 @@ export function HistoryView(): ReactNode {
               onClick={() => handleStatusChange(ALL_STATUS_KEY)}
               className={getStatusButtonClass(effectiveStatus === ALL_STATUS_KEY)}
             >
-              Semua ({formatNumberId(entries.length)})
+              {formatTemplate(historyText.allCountTemplate, {
+                count: formatNumberId(entries.length, locale),
+              })}
             </button>
             {availableStatuses.map((status) => (
               <button
@@ -173,44 +177,35 @@ export function HistoryView(): ReactNode {
               type="search"
               value={searchQuery}
               onChange={(event) => handleSearchChange(event.target.value)}
-              placeholder="Cari judul, sumber, atau ID..."
-              aria-label="Cari riwayat aktivitas"
+              placeholder={historyText.searchPlaceholder}
+              aria-label={historyText.searchAriaLabel}
               className="min-h-[2.75rem] w-full rounded-lg border border-dark_teal-900 bg-mint_cream-800 py-2 pl-9 pr-3 text-xs text-dark_teal-100 placeholder:text-dark_teal-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:bg-dark_teal-300 dark:text-mint_cream-500 dark:placeholder:text-dark_teal-700 sm:text-sm"
             />
           </label>
         </section>
 
         {filteredEntries.length === 0 ? (
-          <section
-            role="status"
-            aria-live="polite"
-            className="flex flex-col items-start gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-5 dark:border-dark_teal-400 dark:bg-dark_teal-200/90"
-          >
-            <p className="text-sm text-dark_teal-500 dark:text-dark_teal-800">
-              Tidak ditemukan riwayat aktivitas yang sesuai dengan filter atau kata kunci aktif.
-            </p>
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="inline-flex min-h-[2.75rem] items-center justify-center rounded-lg border border-dark_teal-500 bg-dark_teal-500 px-3.5 py-2 text-xs font-semibold text-mint_cream-900 transition-colors hover:bg-dark_teal-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-strong_cyan-500 dark:bg-strong_cyan-500 dark:text-dark_teal-100"
-            >
-              Reset Filter
-            </button>
-          </section>
+          <LogsEmptyFilterState
+            message={historyText.emptyFilterMessage}
+            onReset={handleResetFilters}
+          />
         ) : (
-          <section
-            aria-label="Daftar riwayat aktivitas workspace"
-            className="flex w-full flex-col gap-3"
-          >
+          <section aria-label={historyText.listAriaLabel} className="flex w-full flex-col gap-3">
             <p className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-              Menampilkan {formatNumberId(pagination.startIndex)}-{formatNumberId(pagination.endIndex)}{" "}
-              dari {formatNumberId(filteredEntries.length)} riwayat terfilter (total{" "}
-              {formatNumberId(entries.length)})
+              {formatTemplate(historyText.showingTemplate, {
+                start: formatNumberId(pagination.startIndex, locale),
+                end: formatNumberId(pagination.endIndex, locale),
+                filtered: formatNumberId(filteredEntries.length, locale),
+                total: formatNumberId(entries.length, locale),
+              })}
             </p>
             {pagination.pageItems.map((entry) => {
-              const updatedAtText =
-                entry.updatedAtWib?.trim() ||
-                formatTimestampWib(entry.updatedAt, "Waktu tidak tersedia");
+              const updatedAtText = formatLocalTimestamp(
+                entry.updatedAt,
+                snapshot?.timezone,
+                historyText.timeUnavailable,
+                locale,
+              );
 
               return (
                 <article
@@ -229,9 +224,11 @@ export function HistoryView(): ReactNode {
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-dark_teal-500 dark:text-dark_teal-800">
                     <div className="flex flex-wrap items-center gap-3">
-                      <span>Sumber: {entry.source}</span>
+                      <span>
+                        {formatTemplate(historyText.sourceTemplate, { source: entry.source })}
+                      </span>
                       <span className="font-mono text-[0.7rem] text-dark_teal-400 dark:text-dark_teal-700">
-                        ID: {entry.id}
+                        {formatTemplate(historyText.idTemplate, { id: entry.id })}
                       </span>
                     </div>
                     <time
@@ -250,7 +247,7 @@ export function HistoryView(): ReactNode {
               totalItems={filteredEntries.length}
               startIndex={pagination.startIndex}
               endIndex={pagination.endIndex}
-              itemLabel="riwayat aktivitas"
+              itemLabel={historyText.itemLabel}
               onPageChange={setCurrentPage}
             />
           </section>

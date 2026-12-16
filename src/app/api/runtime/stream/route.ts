@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { AUTH_COOKIE_NAME, getAuthConfig, requireApiSession, verifySessionToken } from "@/lib/auth";
 import {
   hasRuntimeStreamCapacity,
   subscribeRuntimeStream,
@@ -6,6 +7,17 @@ import {
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+/**
+ * Memeriksa apakah token sesi klien masih sah terhadap konfigurasi autentikasi server saat ini.
+ */
+async function isStreamSessionValid(sessionToken: string | undefined): Promise<boolean> {
+  const config = getAuthConfig();
+  if (!config.enabled) return true;
+  if (!config.isConfigured) return false;
+  const session = await verifySessionToken(sessionToken, config.secret);
+  return session !== null;
+}
 
 /**
  * Mengembalikan respons HTTP 429 dengan header Retry-After saat batas koneksi SSE simultan tercapai.
@@ -28,10 +40,14 @@ function buildRateLimitResponse(): Response {
  * Menangani permintaan GET /api/runtime/stream menggunakan broadcaster SSE terpusat dengan batas koneksi simultan.
  */
 export async function GET(request: NextRequest): Promise<Response> {
+  const authError = await requireApiSession(request);
+  if (authError) return authError;
+
   if (!hasRuntimeStreamCapacity()) {
     return buildRateLimitResponse();
   }
 
+  const sessionToken = request.cookies.get(AUTH_COOKIE_NAME)?.value;
   let releaseSubscription = (): void => {};
   let rateLimited = false;
 
@@ -55,9 +71,13 @@ export async function GET(request: NextRequest): Promise<Response> {
         }
       };
 
-      const unsubscribe = subscribeRuntimeStream(controller, () => {
-        request.signal.removeEventListener("abort", handleAbort);
-      });
+      const unsubscribe = subscribeRuntimeStream(
+        controller,
+        () => {
+          request.signal.removeEventListener("abort", handleAbort);
+        },
+        () => isStreamSessionValid(sessionToken),
+      );
 
       if (!unsubscribe) {
         rateLimited = true;
@@ -85,7 +105,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     status: 200,
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "no-cache, no-store, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },

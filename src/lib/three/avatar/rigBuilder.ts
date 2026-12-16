@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, formatTemplate, getDictionary, type Locale } from "@/lib/i18n";
+import { EN_DICTIONARY } from "@/lib/i18n/en";
 import { applyBasePosture } from "@/lib/three/avatar/poses";
 import {
   type AvatarActivity,
@@ -28,6 +30,7 @@ import {
   getSharedStandardMaterial,
   isSharedAsset,
 } from "@/lib/three/sharedAssets";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import type {
   IdleActivityType,
   OfficeAgentHealthState,
@@ -67,23 +70,24 @@ const AVATAR_SKIN_PALETTE: readonly number[] = [0xe0ac69, 0xd19562, 0xb87a4b, 0x
 const AVATAR_PANTS_PALETTE: readonly number[] = [0x1e3a5f, 0x273449, 0x27272a, 0x3f3f46];
 
 /**
- * Menyediakan label bahasa Indonesia ringkas untuk setiap aktivitas santai di lounge area pada badge avatar.
+ * Menyediakan label bahasa Inggris default untuk setiap aktivitas santai di lounge area pada badge avatar.
  */
-export const IDLE_ACTIVITY_LABELS: Record<IdleActivityType, string> = {
-  drinking_coffee: "Ngopi",
-  sitting_sofa: "Santai di Lounge",
-  reading_book: "Membaca",
-  playing_game: "Main Game",
-  eating: "Makan",
-  using_pantry: "Di Pantry",
-  walking_lounge: "Jalan Santai",
-};
+export const IDLE_ACTIVITY_LABELS: Record<IdleActivityType, string> =
+  EN_DICTIONARY.scene3d.avatar.idleActivities;
 
-const PANTRY_SLOT_LABELS: Record<string, string> = {
-  "using_pantry:0": "Cuci di Pantry",
-  "using_pantry:1": "Di Microwave",
-  "using_pantry:2": "Ambil Minum",
-};
+/**
+ * Mengambil label aktivitas pantry spesifik sesuai indeks slot lounge dan kode bahasa aktif.
+ */
+function resolvePantrySlotLabel(loungeSlotKey: string | null, locale: Locale): string | null {
+  if (!loungeSlotKey) {
+    return null;
+  }
+  const pantrySlots = getDictionary(locale).scene3d.avatar.pantrySlots;
+  if (loungeSlotKey === "using_pantry:0") return pantrySlots.sink;
+  if (loungeSlotKey === "using_pantry:1") return pantrySlots.microwave;
+  if (loungeSlotKey === "using_pantry:2") return pantrySlots.dispenser;
+  return null;
+}
 
 /**
  * Memeriksa apakah kondisi kesehatan agent berada pada status error atau killed.
@@ -111,7 +115,7 @@ export function resolveAvatarDisplayName(agent: OfficeAgentInput): string {
 }
 
 /**
- * Menentukan teks baris kedua badge avatar berdasarkan status operasional, kesehatan, dan aktivitas terkini.
+ * Menentukan teks baris kedua badge avatar berdasarkan status operasional, kesehatan, aktivitas terkini, dan kode bahasa.
  */
 export function resolveBadgeSubtitle(
   agent: OfficeAgentInput,
@@ -119,28 +123,30 @@ export function resolveBadgeSubtitle(
   rackVisitFolder: string | null = null,
   isPendingIdle = false,
   loungeSlotKey: string | null = null,
+  locale: Locale = DEFAULT_LOCALE,
 ): string {
+  const avatarDict = getDictionary(locale).scene3d.avatar;
   if (agent.healthState === "killed") {
-    return agent.currentActivity?.trim() || "Proses Dihentikan";
+    return agent.currentActivity?.trim() || avatarDict.subtitles.killed;
   }
   if (agent.healthState === "error") {
-    return agent.currentActivity?.trim() || "Kendala Runtime";
+    return agent.currentActivity?.trim() || avatarDict.subtitles.error;
   }
   if (activity === "visiting") {
-    return agent.activeInteraction?.summary?.trim() || "Berkoordinasi";
+    return agent.activeInteraction?.summary?.trim() || avatarDict.subtitles.visiting;
   }
   if (activity === "visiting_rack" && rackVisitFolder) {
-    return `Mengakses ${rackVisitFolder}`;
+    return formatTemplate(avatarDict.subtitles.visitingRackTemplate, { folder: rackVisitFolder });
   }
   if (agent.status === "active" || isPendingIdle) {
-    return agent.currentActivity?.trim() || "Sedang bekerja";
+    return agent.currentActivity?.trim() || avatarDict.subtitles.working;
   }
   if (activity === "using_pantry") {
-    return (loungeSlotKey && PANTRY_SLOT_LABELS[loungeSlotKey]) || IDLE_ACTIVITY_LABELS.using_pantry;
+    return resolvePantrySlotLabel(loungeSlotKey, locale) ?? avatarDict.idleActivities.using_pantry;
   }
-  return activity in IDLE_ACTIVITY_LABELS
-    ? IDLE_ACTIVITY_LABELS[activity as IdleActivityType]
-    : "Santai di Lounge";
+  return activity in avatarDict.idleActivities
+    ? avatarDict.idleActivities[activity as IdleActivityType]
+    : avatarDict.idleActivities.sitting_sofa;
 }
 
 /**
@@ -193,6 +199,7 @@ export function syncAvatarBadge(
   rig: AvatarRig,
   agent: OfficeAgentInput,
   activity: AvatarActivity,
+  locale: Locale = DEFAULT_LOCALE,
 ): void {
   const isPendingIdle = rig.pendingIdleSince !== null;
   const effectiveStatus: OfficeAgentStatus = isPendingIdle ? "active" : agent.status;
@@ -203,9 +210,10 @@ export function syncAvatarBadge(
     rig.rackVisitFolder,
     isPendingIdle,
     rig.loungeSlotKey,
+    locale,
   );
   const healthKey = agent.healthState ?? "normal";
-  const nextKey = `${effectiveStatus}|${healthKey}|${displayName}|${subtitle}`;
+  const nextKey = `${locale}|${effectiveStatus}|${healthKey}|${displayName}|${subtitle}`;
   if (rig.labelKey === nextKey) {
     return;
   }
@@ -273,11 +281,7 @@ export function applyRigOpacity(rig: AvatarRig, meshOpacity: number, labelFactor
 function isBadgeOrIndicatorMesh(node: THREE.Object3D, rigRoot: THREE.Object3D): boolean {
   let cursor: THREE.Object3D | null = node;
   while (cursor && cursor !== rigRoot) {
-    if (
-      cursor.name === "Indikator Pesan Belum Terkirim" ||
-      cursor.name.includes("Badge") ||
-      cursor.userData?.isBadge === true
-    ) {
+    if (cursor.userData?.isBadge === true || cursor.name.includes("Badge")) {
       return true;
     }
     cursor = cursor.parent;
@@ -319,8 +323,10 @@ export function applyRigBlueprintLayering(rigRoot: THREE.Object3D, enabled: bool
  * Membangun ikon amplop 3D kecil melayang di samping kepala avatar untuk menandakan pesan belum terkirim.
  */
 function createEnvelopeIndicator(): THREE.Group {
-  const envelope = new THREE.Group();
-  envelope.name = "Indikator Pesan Belum Terkirim";
+  const envelope = tagBlueprintObject(new THREE.Group(), {
+    key: "undeliveredMessageIndicator",
+  });
+  envelope.userData.isBadge = true;
 
   const body = new THREE.Mesh(
     getSharedBoxGeometry(0.24, 0.16, 0.04),
@@ -351,10 +357,10 @@ function createEnvelopeIndicator(): THREE.Group {
 }
 
 /**
- * Membangun sprite badge amber berdenyut di atas coordinator-agent saat sistem menunggu feedback pengguna.
+ * Membuat tekstur kanvas badge menunggu feedback sesuai kode bahasa yang aktif.
  */
-function createFeedbackBadgeSprite(): THREE.Sprite {
-  const texture = createLabelTexture("MENUNGGU FEEDBACK", {
+function createFeedbackBadgeTexture(locale: Locale): THREE.CanvasTexture {
+  return createLabelTexture(getDictionary(locale).scene3d.avatar.feedbackBadge, {
     width: 384,
     height: 88,
     backgroundColor: "rgba(146, 64, 14, 0.94)",
@@ -363,14 +369,37 @@ function createFeedbackBadgeSprite(): THREE.Sprite {
     fontSize: 28,
     statusColor: "#fbbf24",
   });
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: texture, transparent: true }),
+}
+
+/**
+ * Membangun sprite badge amber berdenyut di atas coordinator-agent saat sistem menunggu feedback pengguna.
+ */
+function createFeedbackBadgeSprite(locale: Locale = DEFAULT_LOCALE): THREE.Sprite {
+  const texture = createFeedbackBadgeTexture(locale);
+  const sprite = tagBlueprintObject(
+    new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true })),
+    { key: "feedbackBadge" },
   );
-  sprite.name = "Badge Menunggu Feedback";
+  sprite.userData.isBadge = true;
+  sprite.userData.locale = locale;
   sprite.position.set(0, FEEDBACK_BADGE_BASE_Y, 0);
   sprite.scale.set(1.42, 0.34, 1);
   sprite.visible = false;
   return sprite;
+}
+
+/**
+ * Memperbarui tekstur badge menunggu feedback secara in-place saat bahasa antarmuka berubah.
+ */
+export function syncFeedbackBadgeLocale(sprite: THREE.Sprite, locale: Locale): void {
+  if (sprite.userData.locale === locale) {
+    return;
+  }
+  const previousMap = sprite.material.map;
+  sprite.material.map = createFeedbackBadgeTexture(locale);
+  sprite.material.needsUpdate = true;
+  sprite.userData.locale = locale;
+  previousMap?.dispose();
 }
 
 /**
@@ -815,15 +844,16 @@ export function buildAvatarRig(
     homeSlot?: SceneSlot;
     rackVisitFolder?: string | null;
     cooldownMap?: Map<string, number>;
+    locale?: Locale;
   } = {},
 ): AvatarRig {
   const isEphemeral = options.isEphemeral ?? false;
+  const locale = options.locale ?? DEFAULT_LOCALE;
   const hash = hashString(agent.id);
   const mats = createAvatarMaterials(hash, agent.tier);
   const displayName = resolveAvatarDisplayName(agent);
 
-  const root = new THREE.Group();
-  root.name = `Avatar - ${displayName}`;
+  const root = tagBlueprintObject(new THREE.Group(), { key: "avatar", name: displayName });
   if (isEphemeral) {
     root.userData.ephemeralId = agent.id;
   } else {
@@ -857,6 +887,7 @@ export function buildAvatarRig(
     rackVisitFolder,
     false,
     loungeSlotKey,
+    locale,
   );
   const healthKey = agent.healthState ?? "normal";
   const labelTexture = createAvatarBadgeTexture(
@@ -880,7 +911,7 @@ export function buildAvatarRig(
   // Membuat badge menunggu feedback khusus di atas coordinator-agent
   let feedbackBadgeSprite: THREE.Sprite | null = null;
   if (!isEphemeral && agent.id === "coordinator-agent") {
-    feedbackBadgeSprite = createFeedbackBadgeSprite();
+    feedbackBadgeSprite = createFeedbackBadgeSprite(locale);
     feedbackBadgeSprite.visible = pendingFeedbackActive;
     root.add(feedbackBadgeSprite);
   }
@@ -906,7 +937,7 @@ export function buildAvatarRig(
     rightHandPropGroup: rightArmBuilt.handPropGroup,
     propActivity: null,
     labelSprite,
-    labelKey: `${agent.status}|${healthKey}|${displayName}|${initialSubtitle}`,
+    labelKey: `${locale}|${agent.status}|${healthKey}|${displayName}|${initialSubtitle}`,
     envelopeGroup,
     feedbackBadgeSprite,
     visitingTargetId,

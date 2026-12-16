@@ -31,7 +31,7 @@ export type AgentActivityKind =
 export type AgentInteractionKind = "delegation" | "message";
 
 /**
- * Mendefinisikan klasifikasi hirarki agent sesuai Pasal 2 AGENTS.md.
+ * Mendefinisikan klasifikasi peran hirarki agent pada orkestrasi workspace.
  */
 export type AgentHierarchyTier = "utama" | "orkestrator" | "pengawas" | "spesialis" | "otomatis";
 
@@ -48,13 +48,7 @@ export interface RuntimeConnection {
 /**
  * Mendefinisikan kategori peran folder kerja pada root workspace.
  */
-export type WorkspaceFolderKind =
-  | "code"
-  | "wiki_memory"
-  | "wiki_knowledge"
-  | "wiki_glosarium"
-  | "trash"
-  | "workspace";
+export type WorkspaceFolderKind = "code" | "docs" | "trash" | "workspace";
 
 /**
  * Mendefinisikan ringkasan status repositori Git pada satu folder workspace secara read-only.
@@ -67,7 +61,6 @@ export interface WorkspaceGitSummary {
   lastCommitHash: string | null;
   lastCommitMessage: string | null;
   lastCommitAt: string | null;
-  lastCommitAtWib: string | null;
 }
 
 /**
@@ -78,10 +71,10 @@ export type WorkspaceActivitySource = "agent" | "manual" | "system";
 /**
  * Mendefinisikan kategori aktivitas workspace untuk pemetaan log dan panel pemantauan.
  */
-export type WorkspaceActivityCategory = "git" | "wiki" | "trash" | "folder";
+export type WorkspaceActivityCategory = "git" | "docs" | "trash" | "folder";
 
 /**
- * Mendefinisikan satu entri ringkasan aktivitas pada folder workspace, Git, Wiki, atau Trash.
+ * Mendefinisikan satu entri ringkasan aktivitas pada folder workspace, Git, dokumentasi, atau Trash.
  */
 export interface WorkspaceActivityEntry {
   id: string;
@@ -92,7 +85,6 @@ export interface WorkspaceActivityEntry {
   actorName: string;
   summary: string;
   timestamp: string;
-  timestampWib: string;
 }
 
 /**
@@ -102,7 +94,6 @@ export interface WorkspaceFolderItem {
   name: string;
   relativePath: string;
   updatedAt: string | null;
-  updatedAtWib: string;
   itemCount: number | null;
   kind: WorkspaceFolderKind;
   git: WorkspaceGitSummary;
@@ -128,11 +119,10 @@ export interface AgentInteraction {
   kind: AgentInteractionKind;
   summary: string;
   timestamp: string;
-  timestampWib: string | null;
 }
 
 /**
- * Mendefinisikan data agent asli dari workspace beserta status aktivitas runtime aktual.
+ * Mendefinisikan data agent dari workspace atau observasi runtime beserta status aktivitas aktual.
  */
 export interface RuntimeAgent {
   id: string;
@@ -144,7 +134,6 @@ export interface RuntimeAgent {
   healthState: AgentHealthState;
   activityKind: AgentActivityKind;
   lastActiveAt: string | null;
-  lastActiveAtWib: string | null;
   currentActivity: string | null;
   fullError: string | null;
   activeInteraction: AgentInteraction | null;
@@ -161,7 +150,6 @@ export interface RuntimeAgent {
  */
 export interface TokenUsagePoint {
   timestamp: string;
-  timestampWib: string;
   model: string;
   conversationId: string;
   parentConversationId: string | null;
@@ -222,7 +210,7 @@ export interface DelegationTreeNode {
 export interface PendingFeedbackState {
   active: boolean;
   reason: string | null;
-  updatedAtWib: string | null;
+  updatedAt: string | null;
 }
 
 /**
@@ -236,7 +224,6 @@ export interface ProgressItem {
   totalSteps: number;
   percentage: number;
   updatedAt: string;
-  updatedAtWib: string;
   source: string;
 }
 
@@ -246,7 +233,6 @@ export interface ProgressItem {
 export interface LogEntry {
   id: string;
   timestamp: string;
-  timestampWib: string;
   level: string;
   source: string;
   agentId: string;
@@ -264,7 +250,6 @@ export interface HistoryEntry {
   title: string;
   status: string;
   updatedAt: string | null;
-  updatedAtWib: string;
   source: string;
 }
 
@@ -305,17 +290,9 @@ export interface RuntimeEphemeralSubagent {
 }
 
 /**
- * Mendefinisikan pengenal tahap siklus alur kerja agent sesuai Pasal 1 AGENTS.md.
+ * Mendefinisikan pengenal fase aktivitas runtime generik pada workspace.
  */
-export type WorkflowStageId =
-  | "idle"
-  | "prompt"
-  | "delegation"
-  | "orchestration"
-  | "execution"
-  | "reporting"
-  | "delivery"
-  | "memory";
+export type WorkflowStageId = "idle" | "active" | "delegating" | "waiting_input" | "error";
 
 /**
  * Mendefinisikan status siklus alur kerja aktif yang terdeteksi dari aktivitas runtime seluruh agent.
@@ -333,7 +310,7 @@ export interface WorkflowCycleState {
  */
 export interface RuntimeSnapshot {
   generatedAt: string;
-  generatedAtWib: string;
+  timezone: string | null;
   connection: RuntimeConnection;
   workspaceFolders: WorkspaceFolderItem[];
   agents: RuntimeAgent[];

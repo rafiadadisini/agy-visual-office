@@ -1,3 +1,4 @@
+import { EN_DICTIONARY } from "@/lib/i18n/en";
 import { FLOOR_SURFACE_Y } from "@/lib/three/area";
 import type {
   OfficeAgentInput,
@@ -18,15 +19,9 @@ export const WORKSTATION_SAFE_BOUNDS = {
 } as const;
 
 /**
- * Menyediakan label tampilan ringkas untuk setiap kategori hirarki agent pada penamaan objek 3D.
+ * Menyediakan label tampilan ringkas default berbahasa Inggris untuk setiap kategori hirarki agent pada penamaan objek 3D.
  */
-export const AGENT_TIER_LABELS: Record<OfficeAgentTier, string> = {
-  utama: "Utama",
-  orkestrator: "Orkestrator",
-  pengawas: "Pengawas",
-  spesialis: "Spesialis",
-  otomatis: "Otomatis",
-};
+export const AGENT_TIER_LABELS: Record<OfficeAgentTier, string> = EN_DICTIONARY.scene3d.objects.tiers;
 
 /**
  * Mendefinisikan spesifikasi geometri dasar unit meja kerja dan kursi pada skala 1.0.

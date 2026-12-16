@@ -7,10 +7,7 @@ import { LogsView } from "@/components/monitoring/LogsView";
  */
 export default function LogsPage(): ReactNode {
   return (
-    <SubPageShell
-      title="Logs"
-      subtitle="Aliran catatan aktivitas runtime agent dan workspace newagy-studio."
-    >
+    <SubPageShell pageKey="logs">
       <LogsView />
     </SubPageShell>
   );

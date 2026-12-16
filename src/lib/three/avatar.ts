@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n";
 import {
   advanceTransitionWalk,
   allocateIdleLoungeDestination,
@@ -39,6 +40,7 @@ import {
   setHandPropsVisible,
   syncActivityProp,
   syncAvatarBadge,
+  syncFeedbackBadgeLocale,
 } from "@/lib/three/avatar/rigBuilder";
 import {
   ALERT_COLOR,
@@ -69,9 +71,10 @@ export type { AvatarSystem };
 /**
  * Membangun sistem manajemen avatar 3D prosedural dengan rig persisten untuk seluruh agent aktif, idle, dan subagent sementara.
  */
-export function createAvatarSystem(): AvatarSystem {
+export function createAvatarSystem(initialLocale: Locale = DEFAULT_LOCALE): AvatarSystem {
   const group = new THREE.Group();
   group.name = "Avatar";
+  let currentLocale: Locale = initialLocale;
 
   const rigs = new Map<string, AvatarRig>();
   const ephemeralRigs = new Map<string, AvatarRig>();
@@ -142,6 +145,25 @@ export function createAvatarSystem(): AvatarSystem {
     }
     for (const rig of ephemeralRigs.values()) {
       applyRigBlueprintLayering(rig.root, enabled);
+    }
+  };
+
+  /**
+   * Memperbarui seluruh badge kepala avatar dan badge feedback secara in-place saat kode bahasa berubah.
+   */
+  const setLocale = (locale: Locale): void => {
+    if (currentLocale === locale) {
+      return;
+    }
+    currentLocale = locale;
+    for (const rig of rigs.values()) {
+      syncAvatarBadge(rig, rig.agent, rig.activity, locale);
+      if (rig.feedbackBadgeSprite) {
+        syncFeedbackBadgeLocale(rig.feedbackBadgeSprite, locale);
+      }
+    }
+    for (const rig of ephemeralRigs.values()) {
+      syncAvatarBadge(rig, rig.agent, rig.activity, locale);
     }
   };
 
@@ -418,6 +440,7 @@ export function createAvatarSystem(): AvatarSystem {
             homeSlot: home.slot,
             rackVisitFolder: nextRackVisitFolder,
             cooldownMap: preservedCooldownMap,
+            locale: currentLocale,
           },
         );
         createdRig.targetSlot = { ...nextSlot };
@@ -446,7 +469,7 @@ export function createAvatarSystem(): AvatarSystem {
         existingRig.feedbackBadgeSprite.visible = pendingFeedbackActive;
       }
       syncActivityProp(existingRig, nextActivity, blueprintModeEnabled);
-      syncAvatarBadge(existingRig, agent, nextActivity);
+      syncAvatarBadge(existingRig, agent, nextActivity, currentLocale);
 
       // Mempertahankan aktivitas dan transisi lounge maupun kunjungan rak yang sedang berlangsung pada target sama
       if ((home.preservedIdle && nextActivity !== "visiting") || preserveRackVisit) {
@@ -588,6 +611,7 @@ export function createAvatarSystem(): AvatarSystem {
             homeActivity: "working_standing",
             homeSlot: placement.slot,
             rackVisitFolder: rackPlan.rackVisitFolder,
+            locale: currentLocale,
           },
         );
         createdRig.targetSlot = { ...rackPlan.slot };
@@ -608,7 +632,7 @@ export function createAvatarSystem(): AvatarSystem {
       existingRig.activity = rackPlan.activity;
       existingRig.rackVisitFolder = rackPlan.rackVisitFolder;
       syncActivityProp(existingRig, rackPlan.activity, blueprintModeEnabled);
-      syncAvatarBadge(existingRig, agentView, rackPlan.activity);
+      syncAvatarBadge(existingRig, agentView, rackPlan.activity, currentLocale);
       applyRigOpacity(existingRig, EPHEMERAL_BASE_OPACITY);
       applyRigBlueprintLayering(existingRig.root, blueprintModeEnabled);
 
@@ -752,7 +776,7 @@ export function createAvatarSystem(): AvatarSystem {
             rig.loungeRotationStep,
           );
           syncActivityProp(rig, dest.activity, blueprintModeEnabled);
-          syncAvatarBadge(rig, rig.agent, dest.activity);
+          syncAvatarBadge(rig, rig.agent, dest.activity, currentLocale);
 
           const waypoints = buildTransitionWaypoints(
             rig.root.position.x,
@@ -813,7 +837,7 @@ export function createAvatarSystem(): AvatarSystem {
           rig.strollPauseUntil = 0;
           rig.targetSlot = { ...claimed.slot };
           syncActivityProp(rig, claimed.activity, blueprintModeEnabled);
-          syncAvatarBadge(rig, rig.agent, claimed.activity);
+          syncAvatarBadge(rig, rig.agent, claimed.activity, currentLocale);
 
           const waypoints = buildTransitionWaypoints(
             rig.root.position.x,
@@ -834,13 +858,13 @@ export function createAvatarSystem(): AvatarSystem {
           rig.activity = "walking_lounge";
           rig.loungeSlotKey = null;
           syncActivityProp(rig, "walking_lounge", blueprintModeEnabled);
-          syncAvatarBadge(rig, rig.agent, "walking_lounge");
+          syncAvatarBadge(rig, rig.agent, "walking_lounge", currentLocale);
           startLoungeStrollToPoint(rig, rigs, navGrid, elapsedSeconds);
           continue;
         }
       }
 
-      if (tickVisitingRackState(rig, elapsedSeconds, t, navGrid, blueprintModeEnabled)) {
+      if (tickVisitingRackState(rig, elapsedSeconds, t, navGrid, blueprintModeEnabled, currentLocale)) {
         continue;
       }
 
@@ -913,7 +937,7 @@ export function createAvatarSystem(): AvatarSystem {
         continue;
       }
 
-      if (tickVisitingRackState(rig, elapsedSeconds, t, navGrid, blueprintModeEnabled)) {
+      if (tickVisitingRackState(rig, elapsedSeconds, t, navGrid, blueprintModeEnabled, currentLocale)) {
         continue;
       }
 
@@ -1045,6 +1069,7 @@ export function createAvatarSystem(): AvatarSystem {
     syncAvatars,
     setPendingFeedback,
     setBlueprintMode,
+    setLocale,
     updateAvatars,
     getAvatarPosition,
     getAgentRoutes,

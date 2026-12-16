@@ -1,4 +1,11 @@
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import {
+  DEFAULT_LOCALE,
+  getDictionary,
+  resolveIntlLocale,
+  type Locale,
+  type MonitoringDictionary,
+} from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type {
   LogEntry,
@@ -48,62 +55,88 @@ export const INITIAL_WORKSPACE_ACTIVITY_FILTER: WorkspaceActivityFilterState = {
   page: 1,
 };
 
-export const LOGS_TABS: readonly { id: LogsTabId; label: string; icon: IconDefinition }[] = [
-  { id: "runtime", label: "Log Runtime", icon: DASHBOARD_ICONS.logs },
-  { id: "workspace", label: "Aktivitas Workspace", icon: DASHBOARD_ICONS.folder },
-];
+/**
+ * Mengembalikan daftar definisi tab pemantauan log sesuai kamus bahasa aktif.
+ */
+export function getLogsTabs(
+  logsDict: MonitoringDictionary["logs"],
+): readonly { id: LogsTabId; label: string; icon: IconDefinition }[] {
+  return [
+    { id: "runtime", label: logsDict.tabs.runtime, icon: DASHBOARD_ICONS.logs },
+    { id: "workspace", label: logsDict.tabs.workspace, icon: DASHBOARD_ICONS.folder },
+  ];
+}
 
-export const SOURCE_FILTER_OPTIONS: readonly { value: ActivitySourceFilter; label: string }[] = [
-  { value: "ALL", label: "Semua" },
-  { value: "agent", label: "Agent" },
-  { value: "manual", label: "Manual User" },
-  { value: "system", label: "Sistem" },
-];
+/**
+ * Mengembalikan opsi filter sumber aktivitas workspace sesuai kamus bahasa aktif.
+ */
+export function getSourceFilterOptions(
+  workspaceDict: MonitoringDictionary["logs"]["workspace"],
+): readonly { value: ActivitySourceFilter; label: string }[] {
+  return [
+    { value: "ALL", label: workspaceDict.sources.all },
+    { value: "agent", label: workspaceDict.sources.agent },
+    { value: "manual", label: workspaceDict.sources.manual },
+    { value: "system", label: workspaceDict.sources.system },
+  ];
+}
 
-export const CATEGORY_FILTER_OPTIONS: readonly {
-  value: ActivityCategoryFilter;
-  label: string;
-}[] = [
-  { value: "ALL", label: "Semua" },
-  { value: "git", label: "Git" },
-  { value: "wiki", label: "Wiki" },
-  { value: "trash", label: "Trash" },
-  { value: "folder", label: "Folder" },
-];
+/**
+ * Mengembalikan opsi filter kategori aktivitas workspace sesuai kamus bahasa aktif.
+ */
+export function getCategoryFilterOptions(
+  workspaceDict: MonitoringDictionary["logs"]["workspace"],
+): readonly { value: ActivityCategoryFilter; label: string }[] {
+  return [
+    { value: "ALL", label: workspaceDict.categories.all },
+    { value: "git", label: workspaceDict.categories.git },
+    { value: "docs", label: workspaceDict.categories.docs },
+    { value: "trash", label: workspaceDict.categories.trash },
+    { value: "folder", label: workspaceDict.categories.folder },
+  ];
+}
 
-export const ACTIVITY_SOURCE_META: Record<
-  WorkspaceActivitySource,
-  { label: string; icon: IconDefinition; badgeClass: string }
-> = {
-  manual: {
-    label: "Manual User",
-    icon: DASHBOARD_ICONS.user,
-    badgeClass:
-      "border-royal_gold-300/60 bg-royal_gold-900 text-royal_gold-100 dark:border-royal_gold-500/40 dark:bg-royal_gold-100/60 dark:text-royal_gold-500",
-  },
-  agent: {
-    label: "Agent",
-    icon: DASHBOARD_ICONS.agent,
-    badgeClass:
-      "border-strong_cyan-400/50 bg-strong_cyan-900 text-strong_cyan-100 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/60 dark:text-strong_cyan-600",
-  },
-  system: {
-    label: "Sistem",
-    icon: DASHBOARD_ICONS.runtimeChip,
-    badgeClass:
-      "border-dark_teal-700/40 bg-dark_teal-900/50 text-dark_teal-400 dark:border-dark_teal-600/50 dark:bg-dark_teal-300 dark:text-dark_teal-900",
-  },
-};
+/**
+ * Mengembalikan metadata badge sumber pemicu aktivitas workspace sesuai kamus bahasa aktif.
+ */
+export function getActivitySourceMeta(
+  workspaceDict: MonitoringDictionary["logs"]["workspace"],
+): Record<WorkspaceActivitySource, { label: string; icon: IconDefinition; badgeClass: string }> {
+  return {
+    manual: {
+      label: workspaceDict.sources.manual,
+      icon: DASHBOARD_ICONS.user,
+      badgeClass:
+        "border-royal_gold-300/60 bg-royal_gold-900 text-royal_gold-100 dark:border-royal_gold-500/40 dark:bg-royal_gold-100/60 dark:text-royal_gold-500",
+    },
+    agent: {
+      label: workspaceDict.sources.agent,
+      icon: DASHBOARD_ICONS.agent,
+      badgeClass:
+        "border-strong_cyan-400/50 bg-strong_cyan-900 text-strong_cyan-100 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/60 dark:text-strong_cyan-600",
+    },
+    system: {
+      label: workspaceDict.sources.system,
+      icon: DASHBOARD_ICONS.runtimeChip,
+      badgeClass:
+        "border-dark_teal-700/40 bg-dark_teal-900/50 text-dark_teal-400 dark:border-dark_teal-600/50 dark:bg-dark_teal-300 dark:text-dark_teal-900",
+    },
+  };
+}
 
-export const ACTIVITY_CATEGORY_META: Record<
-  WorkspaceActivityCategory,
-  { label: string; icon: IconDefinition }
-> = {
-  git: { label: "Git", icon: DASHBOARD_ICONS.gitBranch },
-  wiki: { label: "Wiki", icon: DASHBOARD_ICONS.book },
-  trash: { label: "Trash", icon: DASHBOARD_ICONS.trash },
-  folder: { label: "Folder", icon: DASHBOARD_ICONS.folder },
-};
+/**
+ * Mengembalikan metadata ikon dan label kategori aktivitas workspace sesuai kamus bahasa aktif.
+ */
+export function getActivityCategoryMeta(
+  workspaceDict: MonitoringDictionary["logs"]["workspace"],
+): Record<WorkspaceActivityCategory, { label: string; icon: IconDefinition }> {
+  return {
+    git: { label: workspaceDict.categories.git, icon: DASHBOARD_ICONS.gitBranch },
+    docs: { label: workspaceDict.categories.docs, icon: DASHBOARD_ICONS.book },
+    trash: { label: workspaceDict.categories.trash, icon: DASHBOARD_ICONS.trash },
+    folder: { label: workspaceDict.categories.folder, icon: DASHBOARD_ICONS.folder },
+  };
+}
 
 const FILTER_BUTTON_ACTIVE_CLASS =
   "border-dark_teal-500 bg-dark_teal-500 text-mint_cream-900 dark:border-strong_cyan-500 dark:bg-strong_cyan-500 dark:text-dark_teal-100";
@@ -122,13 +155,17 @@ export function getLogsFilterButtonClass(isActive: boolean): string {
 /**
  * Membentuk label identitas agent yang ringkas dan faktual dari agentName dan agentId.
  */
-export function formatLogAgentLabel(agentName: string, agentId: string): string {
+export function formatLogAgentLabel(
+  agentName: string,
+  agentId: string,
+  unknownLabel = getDictionary(DEFAULT_LOCALE).common.states.unknown,
+): string {
   const cleanName = agentName.trim();
   const cleanId = agentId.trim();
   if (cleanName && cleanId && cleanName !== cleanId) {
     return `${cleanName} (${cleanId})`;
   }
-  return cleanName || cleanId || "Tidak diketahui";
+  return cleanName || cleanId || unknownLabel;
 }
 
 /**
@@ -145,22 +182,26 @@ export function extractAvailableLogLevels(entries: readonly LogEntry[]): string[
 }
 
 /**
- * Mengekstrak daftar identitas agent unik secara terurut dari daftar entri log runtime.
+ * Mengekstrak daftar identitas agent unik secara terurut sesuai lokal bahasa aktif dari daftar entri log runtime.
  */
 export function extractAvailableLogAgents(
   entries: readonly LogEntry[],
+  locale: Locale = DEFAULT_LOCALE,
+  unknownLabel?: string,
 ): { id: string; label: string }[] {
+  const fallbackUnknown = unknownLabel ?? getDictionary(locale).common.states.unknown;
+  const intlLocale = resolveIntlLocale(locale);
   const agentMap = new Map<string, string>();
   for (const entry of entries) {
     const id = entry.agentId?.trim();
     if (!id || agentMap.has(id)) {
       continue;
     }
-    agentMap.set(id, formatLogAgentLabel(entry.agentName ?? "", id));
+    agentMap.set(id, formatLogAgentLabel(entry.agentName ?? "", id, fallbackUnknown));
   }
   return Array.from(agentMap.entries())
     .map(([id, label]) => ({ id, label }))
-    .sort((a, b) => a.label.localeCompare(b.label, "id-ID"));
+    .sort((a, b) => a.label.localeCompare(b.label, intlLocale));
 }
 
 /**

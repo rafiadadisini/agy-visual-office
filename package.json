@@ -1,6 +1,8 @@
 {
-  "name": "newagy-dash",
+  "name": "agy-visual-office",
   "version": "0.1.0",
+  "description": "Web-based 3D visual office and real-time runtime monitoring dashboard for Antigravity workspaces.",
+  "license": "GPL-3.0",
   "private": true,
   "engines": {
     "node": ">=20.9.0"
@@ -10,7 +12,8 @@
     "build": "next build",
     "start": "next start --port 8888",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "auth:hash": "node scripts/hash-password.mjs"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.3.1",

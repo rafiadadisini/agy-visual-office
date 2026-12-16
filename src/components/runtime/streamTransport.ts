@@ -2,6 +2,7 @@ import type { RuntimeSnapshot } from "@/lib/runtime/types";
 import {
   FALLBACK_POLL_INTERVAL_MS,
   REQUEST_TIMEOUT_MS,
+  RUNTIME_ERROR_TOKENS,
   RUNTIME_STREAM_URL,
   SSE_DISCONNECT_MESSAGE,
   SSE_GRACE_PERIOD_MS,
@@ -13,6 +14,8 @@ import {
   isDocumentHidden,
   parseGeneratedAtMs,
   parseSseErrorPayload,
+  RuntimeSnapshotHttpError,
+  RuntimeUnauthorizedError,
 } from "@/components/runtime/helpers";
 import type { StreamSyncState } from "@/components/runtime/types";
 
@@ -27,6 +30,7 @@ export interface StreamTransportCallbacks {
   onStreamErrorChange: (streamError: string | null) => void;
   onBroadcastSnapshot: (snapshot: RuntimeSnapshot, streamError: string | null) => void;
   onBroadcastState: (isLoading: boolean, streamError: string | null) => void;
+  onUnauthorized?: () => void;
 }
 
 /**
@@ -51,6 +55,7 @@ export function createRuntimeStreamTransport(
 
   let inFlight = false;
   let isFallbackActive = false;
+  let isUnauthorized = false;
   let updateSeq = 0;
   let latestAppliedSeq = 0;
   let latestGeneratedAtMs = Number.NEGATIVE_INFINITY;
@@ -171,10 +176,37 @@ export function createRuntimeStreamTransport(
   };
 
   /**
+   * Menghentikan seluruh transport dan memicu pengalihan autentikasi satu kali saat server mengembalikan status 401.
+   */
+  const handleUnauthorized = (): void => {
+    if (isUnauthorized) {
+      return;
+    }
+    isUnauthorized = true;
+    reconnectAttempt = 0;
+    closeEventSource();
+    stopFallbackPolling();
+    currentIsLoading = false;
+    sseError = null;
+    fallbackError = null;
+    if (callbacks.isMounted()) {
+      callbacks.onLoadingChange(false);
+      callbacks.onStreamErrorChange(null);
+    }
+    callbacks.onUnauthorized?.();
+  };
+
+  /**
    * Memuat ulang snapshot runtime melalui HTTP dengan timeout per request, abort aman, dan sinkronisasi error.
    */
   const loadSnapshot = async (): Promise<void> => {
-    if (inFlight || !callbacks.isMounted() || isDocumentHidden() || !callbacks.isLeader()) {
+    if (
+      isUnauthorized ||
+      inFlight ||
+      !callbacks.isMounted() ||
+      isDocumentHidden() ||
+      !callbacks.isLeader()
+    ) {
       return;
     }
     inFlight = true;
@@ -192,7 +224,7 @@ export function createRuntimeStreamTransport(
 
     try {
       const nextSnapshot = await fetchRuntimeSnapshot(reqController.signal);
-      if (!callbacks.isMounted() || reqSeq < latestAppliedSeq || !callbacks.isLeader()) {
+      if (isUnauthorized || !callbacks.isMounted() || reqSeq < latestAppliedSeq || !callbacks.isLeader()) {
         return;
       }
       clearSseGraceTimer();
@@ -205,7 +237,16 @@ export function createRuntimeStreamTransport(
         syncStreamError(true);
       }
     } catch (error) {
-      if (!callbacks.isMounted() || unmountController.signal.aborted || reqSeq < latestAppliedSeq) {
+      if (error instanceof RuntimeUnauthorizedError) {
+        handleUnauthorized();
+        return;
+      }
+      if (
+        isUnauthorized ||
+        !callbacks.isMounted() ||
+        unmountController.signal.aborted ||
+        reqSeq < latestAppliedSeq
+      ) {
         return;
       }
       if (reqController.signal.aborted && !isTimedOut) {
@@ -213,10 +254,12 @@ export function createRuntimeStreamTransport(
       }
       clearSseGraceTimer();
       fallbackError = isTimedOut
-        ? "Permintaan snapshot runtime melebihi batas waktu."
-        : error instanceof Error
+        ? RUNTIME_ERROR_TOKENS.requestTimeout
+        : error instanceof RuntimeSnapshotHttpError
           ? error.message
-          : "Gagal memuat data runtime dari server backend.";
+          : error instanceof TypeError || !(error instanceof Error) || !error.message.trim()
+            ? RUNTIME_ERROR_TOKENS.networkFetchError
+            : error.message;
       currentIsLoading = false;
       callbacks.onLoadingChange(false);
       syncStreamError(true);
@@ -234,12 +277,15 @@ export function createRuntimeStreamTransport(
    * Menjalankan polling HTTP berkala dengan guard inFlight dan jeda otomatis saat dokumen tersembunyi.
    */
   const startFallbackPolling = (): void => {
+    if (isUnauthorized) {
+      return;
+    }
     isFallbackActive = true;
     if (pollIntervalId || !callbacks.isMounted() || isDocumentHidden() || !callbacks.isLeader()) {
       return;
     }
     pollIntervalId = setInterval(() => {
-      if (!inFlight && !isDocumentHidden() && callbacks.isLeader()) {
+      if (!isUnauthorized && !inFlight && !isDocumentHidden() && callbacks.isLeader()) {
         void loadSnapshot();
       }
     }, FALLBACK_POLL_INTERVAL_MS);
@@ -249,12 +295,12 @@ export function createRuntimeStreamTransport(
    * Menjadwalkan timer grace period sebelum menampilkan pesan putus koneksi SSE sementara.
    */
   const scheduleSseGraceError = (): void => {
-    if (sseGraceTimerId !== null || sseError === SSE_DISCONNECT_MESSAGE) {
+    if (isUnauthorized || sseGraceTimerId !== null || sseError === SSE_DISCONNECT_MESSAGE) {
       return;
     }
     sseGraceTimerId = setTimeout(() => {
       sseGraceTimerId = null;
-      if (!callbacks.isMounted() || isDocumentHidden() || !callbacks.isLeader()) {
+      if (isUnauthorized || !callbacks.isMounted() || isDocumentHidden() || !callbacks.isLeader()) {
         return;
       }
       sseError = SSE_DISCONNECT_MESSAGE;
@@ -266,14 +312,14 @@ export function createRuntimeStreamTransport(
    * Menjadwalkan pembukaan ulang koneksi SSE dengan jeda backoff eksponensial saat EventSource tertutup.
    */
   const scheduleSseReconnect = (): void => {
-    if (!callbacks.isMounted() || reconnectTimerId !== null || !callbacks.isLeader()) {
+    if (isUnauthorized || !callbacks.isMounted() || reconnectTimerId !== null || !callbacks.isLeader()) {
       return;
     }
     const delayMs = Math.min(SSE_RECONNECT_BASE_MS * 2 ** reconnectAttempt, SSE_RECONNECT_MAX_MS);
     reconnectAttempt += 1;
     reconnectTimerId = setTimeout(() => {
       reconnectTimerId = null;
-      if (isDocumentHidden() || !callbacks.isLeader()) {
+      if (isUnauthorized || isDocumentHidden() || !callbacks.isLeader()) {
         return;
       }
       connectEventSource();
@@ -285,6 +331,7 @@ export function createRuntimeStreamTransport(
    */
   const connectEventSource = (): void => {
     if (
+      isUnauthorized ||
       !callbacks.isMounted() ||
       isDocumentHidden() ||
       !callbacks.isLeader() ||
@@ -330,13 +377,13 @@ export function createRuntimeStreamTransport(
           syncStreamError(true);
         }
       } catch {
-        sseError = "Payload snapshot SSE tidak valid.";
+        sseError = RUNTIME_ERROR_TOKENS.sseInvalidPayload;
         syncStreamError(true);
       }
     });
 
     source.addEventListener("error", (event: Event) => {
-      if (!callbacks.isMounted() || eventSource !== source || !callbacks.isLeader()) {
+      if (isUnauthorized || !callbacks.isMounted() || eventSource !== source || !callbacks.isLeader()) {
         return;
       }
       const payloadMessage = parseSseErrorPayload(event);
@@ -349,15 +396,21 @@ export function createRuntimeStreamTransport(
         return;
       }
 
-      scheduleSseGraceError();
-      void loadSnapshot();
-      startFallbackPolling();
-
       if (source.readyState === EventSource.CLOSED) {
         source.close();
         eventSource = null;
-        scheduleSseReconnect();
       }
+
+      scheduleSseGraceError();
+      void loadSnapshot().then(() => {
+        if (isUnauthorized || !callbacks.isMounted() || !callbacks.isLeader()) {
+          return;
+        }
+        startFallbackPolling();
+        if (!eventSource) {
+          scheduleSseReconnect();
+        }
+      });
     });
   };
 
@@ -365,6 +418,9 @@ export function createRuntimeStreamTransport(
    * Memulai koneksi SSE utama atau beralih ke polling HTTP cadangan apabila EventSource tidak tersedia.
    */
   const start = (): void => {
+    if (isUnauthorized) {
+      return;
+    }
     if (typeof EventSource !== "undefined") {
       connectEventSource();
     } else {

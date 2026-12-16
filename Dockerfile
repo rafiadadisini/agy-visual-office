@@ -22,7 +22,7 @@ ENV NODE_OPTIONS="--max-old-space-size=1536"
 # Menggunakan Buildx cache mount untuk menyimpan cache kompilasi Next.js antar build
 RUN --mount=type=cache,target=/app/.next/cache npm run build
 
-# Mengonfigurasi stage runtime produksi dengan user non-root UID/GID 1002 agar selaras dengan izin baca host
+# Mengonfigurasi stage runtime produksi AGY Visual Office dengan user non-root UID/GID default 1000 agar selaras dengan izin baca host
 FROM node:26-alpine AS runner
 WORKDIR /app
 
@@ -35,8 +35,8 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=8888
 
 # Mendefinisikan argumen build untuk UID dan GID user runtime non-root
-ARG APP_UID=1002
-ARG APP_GID=1002
+ARG APP_UID=1000
+ARG APP_GID=1000
 
 # Membuat grup nodejs dan user non-root nextjs sesuai APP_UID dan APP_GID serta menangani bentrokan UID/GID bawaan image
 RUN set -eux; \

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { LogsEmptyFilterState } from "@/components/monitoring/LogsEmptyFilterState";
 import {
   MonitoringPagination,
@@ -20,10 +21,11 @@ import {
   type RuntimeLogsFilterState,
 } from "@/components/monitoring/logsFilterUtils";
 import {
+  formatLocalTimestamp,
   formatNumberId,
-  formatTimestampWib,
   getStatusPillClass,
 } from "@/components/monitoring/runtimeViewUtils";
+import { formatTemplate } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type { LogEntry, RuntimeSnapshot } from "@/lib/runtime/types";
 
@@ -58,10 +60,15 @@ export function LogsRawTab({
   onPageChange,
   onResetFilters,
 }: Readonly<LogsRawTabProps>): ReactNode {
+  const { locale, t } = useLocale();
+  const rawText = t.monitoring.logs.runtime;
   const entries = snapshot?.logs.entries ?? EMPTY_LOG_ENTRIES;
 
   const availableLevels = useMemo(() => extractAvailableLogLevels(entries), [entries]);
-  const availableAgents = useMemo(() => extractAvailableLogAgents(entries), [entries]);
+  const availableAgents = useMemo(
+    () => extractAvailableLogAgents(entries, locale, t.common.states.unknown),
+    [entries, locale, t.common.states.unknown],
+  );
 
   const effectiveLevel = availableLevels.includes(filterState.level)
     ? filterState.level
@@ -86,18 +93,15 @@ export function LogsRawTab({
       isLoading={isLoading}
       streamError={streamError}
       isEmpty={!snapshot?.logs.available || entries.length === 0}
-      waitingTitle="Memuat Aliran Logs Runtime"
-      waitingDescription="Sistem sedang membaca catatan aktivitas operasional aktual dari runtime workspace."
-      errorTitle="Aliran Logs Runtime Terputus"
-      errorFallbackDescription="Backend tidak dapat mengakses catatan log runtime saat ini."
-      emptyTitle="Belum Ada Entri Logs"
-      emptyDescription={
-        snapshot?.logs.note ??
-        "Belum ditemukan entri log aktivitas operasional pada sumber runtime workspace."
-      }
+      waitingTitle={rawText.waitingTitle}
+      waitingDescription={rawText.waitingDescription}
+      errorTitle={rawText.errorTitle}
+      errorFallbackDescription={rawText.errorFallbackDescription}
+      emptyTitle={rawText.emptyTitle}
+      emptyDescription={snapshot?.logs.note ?? rawText.emptyDescriptionFallback}
     >
       <section
-        aria-label="Filter dan pencarian log"
+        aria-label={rawText.filterAriaLabel}
         className="flex flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -105,7 +109,7 @@ export function LogsRawTab({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-dark_teal-500 dark:text-dark_teal-800">
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.filter} className="h-3 w-3" />
-                <span>Level:</span>
+                <span>{rawText.levelLabel}</span>
               </span>
               <button
                 type="button"
@@ -113,7 +117,9 @@ export function LogsRawTab({
                 onClick={() => onLevelChange(ALL_FILTER_KEY)}
                 className={getLogsFilterButtonClass(effectiveLevel === ALL_FILTER_KEY)}
               >
-                Semua ({formatNumberId(entries.length)})
+                {formatTemplate(rawText.allCountTemplate, {
+                  count: formatNumberId(entries.length, locale),
+                })}
               </button>
               {availableLevels.map((level) => (
                 <button
@@ -132,7 +138,7 @@ export function LogsRawTab({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-dark_teal-500 dark:text-dark_teal-800">
                   <FontAwesomeIcon icon={DASHBOARD_ICONS.agent} className="h-3 w-3" />
-                  <span>Agent:</span>
+                  <span>{rawText.agentLabel}</span>
                 </span>
                 <button
                   type="button"
@@ -140,7 +146,7 @@ export function LogsRawTab({
                   onClick={() => onAgentChange(ALL_FILTER_KEY)}
                   className={getLogsFilterButtonClass(effectiveAgent === ALL_FILTER_KEY)}
                 >
-                  Semua Agent
+                  {rawText.allAgents}
                 </button>
                 {availableAgents.map((agent) => (
                   <button
@@ -166,8 +172,8 @@ export function LogsRawTab({
               type="search"
               value={filterState.searchQuery}
               onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Cari pesan, agent, sesi, atau ID..."
-              aria-label="Cari entri log"
+              placeholder={rawText.searchPlaceholder}
+              aria-label={rawText.searchAriaLabel}
               className="min-h-[2.75rem] w-full rounded-lg border border-dark_teal-900 bg-mint_cream-800 py-2 pl-9 pr-3 text-xs text-dark_teal-100 placeholder:text-dark_teal-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:bg-dark_teal-300 dark:text-mint_cream-500 dark:placeholder:text-dark_teal-700 sm:text-sm"
             />
           </label>
@@ -175,26 +181,30 @@ export function LogsRawTab({
       </section>
 
       {filteredEntries.length === 0 ? (
-        <LogsEmptyFilterState
-          message="Tidak ditemukan entri log yang sesuai dengan filter atau kata kunci aktif."
-          onReset={onResetFilters}
-        />
+        <LogsEmptyFilterState message={rawText.emptyFilterMessage} onReset={onResetFilters} />
       ) : (
-        <section
-          aria-label="Daftar aliran log terstruktur"
-          className="flex w-full flex-col gap-2.5"
-        >
+        <section aria-label={rawText.listAriaLabel} className="flex w-full flex-col gap-2.5">
           <p className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-            Menampilkan {formatNumberId(pagination.startIndex)}-{formatNumberId(pagination.endIndex)}{" "}
-            dari {formatNumberId(filteredEntries.length)} entri log terfilter (total{" "}
-            {formatNumberId(entries.length)})
+            {formatTemplate(rawText.showingTemplate, {
+              start: formatNumberId(pagination.startIndex, locale),
+              end: formatNumberId(pagination.endIndex, locale),
+              filtered: formatNumberId(filteredEntries.length, locale),
+              total: formatNumberId(entries.length, locale),
+            })}
           </p>
           {pagination.pageItems.map((entry) => {
-            const agentLabel = formatLogAgentLabel(entry.agentName ?? "", entry.agentId ?? "");
+            const agentLabel = formatLogAgentLabel(
+              entry.agentName ?? "",
+              entry.agentId ?? "",
+              t.common.states.unknown,
+            );
             const sessionBadgeText = entry.sessionLabel?.trim() || entry.conversationId?.trim();
-            const timestampText =
-              entry.timestampWib?.trim() ||
-              formatTimestampWib(entry.timestamp, "Waktu tidak tersedia");
+            const timestampText = formatLocalTimestamp(
+              entry.timestamp,
+              snapshot?.timezone,
+              rawText.timeUnavailable,
+              locale,
+            );
 
             return (
               <article
@@ -250,7 +260,7 @@ export function LogsRawTab({
             totalItems={filteredEntries.length}
             startIndex={pagination.startIndex}
             endIndex={pagination.endIndex}
-            itemLabel="entri log"
+            itemLabel={rawText.itemLabel}
             onPageChange={onPageChange}
           />
         </section>

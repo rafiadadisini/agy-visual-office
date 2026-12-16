@@ -1,200 +1,276 @@
-# Newagy Dashboard
+# AGY Visual Office
 
 ## Overview
 
-`Newagy Dashboard` adalah aplikasi pemantauan internal berbasis web untuk workspace `newagy-studio`. Aplikasi ini mengintegrasikan visualisasi ruang kerja 3D interaktif menggunakan `Three.js`, panel kontrol mengambang (floating menu) pada empat sudut layar, sidebar penuh untuk navigasi antar halaman, pemantauan data runtime secara real-time melalui satu koneksi persisten Server-Sent Events (SSE pada `/api/runtime/stream`) yang dikelola oleh `RuntimeProvider` di level root dengan modul transport dan koordinasi pada `src/components/runtime/` (dilengkapi single SSE broadcaster sisi server pada `src/lib/runtime/runtimeStreamBroadcaster.ts`, sinkronisasi lintas tab melalui `BroadcastChannel` dengan mekanisme leader-follower, failover ber-jitter acak via `scheduleElection`, pemulihan bfcache melalui event `pageshow`, jeda otomatis saat tab tersembunyi via `document.hidden`, grace period `5` detik sebelum menampilkan gangguan koneksi sementara, prioritas `fallbackError` atas `SSE_DISCONNECT_MESSAGE`, serta HTTP polling cadangan ke `/api/runtime` dengan interval `2500` ms saat aliran terputus), serta halaman pemantauan (Monitoring) dan riwayat (History).
+`AGY Visual Office` is a web-based 3D virtual office visualization and real-time runtime monitoring dashboard for Antigravity workspaces. The application combines an interactive procedural `Three.js` 3D office scene, a four-corner floating control interface, a full navigation sidebar, a single persistent Server-Sent Events (SSE) stream on `/api/runtime/stream` managed by `RuntimeProvider` (`src/components/runtime/`), and dedicated monitoring and history pages.
 
-Seluruh data operasional yang ditampilkan pada aplikasi ini menerapkan prinsip data jujur (Zero Dummy Policy). Informasi status agent, rak server folder kerja, telemetri, penggunaan token, progres, log, riwayat, serta aktivitas lintas workspace (`Git`, `Wiki`, `Trash`, `Manual`) dibaca langsung secara read-only dari sumber runtime dan workspace tanpa data dummy, data fallback tiruan, maupun nilai hardcode. Pembacaan folder root workspace mengecualikan direktori bertitik (`.agents`, `.creadentials`, `.git`), sedangkan pemindaian Git dan sistem file aktivitas workspace mengecualikan direktori `storage/` yang berisi symlink eksternal (`skipFsScan`).
+Key architectural and operational characteristics:
 
-Antarmuka web menggunakan lima palet warna resmi sesuai PRD `v1.6.1` yang didefinisikan sebagai sumber tunggal pada `src/lib/themeColors.ts` dan direferensikan oleh `tailwind.config.ts`:
+- **Zero Dummy Policy**: All agent states, workspace server racks, telemetry counters, token usage metrics, task progress, logs, activity history, and Git summaries are read directly in read-only mode (`:ro`) from the host workspace and Antigravity runtime directories without synthetic fallbacks, mock data, or hardcoded placeholder records.
+- **Generic Workspace Auto-Detection**: Static agent definitions are loaded from `.agents/agents/<agent-id>/agent.md` (along with `IDENTITY.md` and `AGENTS.md` for `coordinator-agent` when present). When `.agents/agents/` is absent or empty, `buildObservedAgentDefinitions` (`src/lib/runtime/agentDefinitions.ts`) automatically discovers and builds agent entries from observed runtime sessions under `brain/*` and active subagent descriptors.
+- **Generic Server Area Categorization**: Non-hidden root directories in the workspace (excluding dot-prefixed directories such as `.agents`, `.creadentials`, and `.git`) are rendered as dynamic server racks in the 3D Server Area and classified generically into `code` (directories matching common source container names such as `project`, `projects`, `src`, `app`, `apps`, `packages`, `scripts`, `lib`, or containing a direct `.git` directory or child Git repositories), `docs` (`docs`, `doc`, `documentation`), `trash` (`trash`), and `workspace` (all other root directories).
+- **Five Generic Wallboard Activity Phases**: The North wall LED wallboard renders five generic runtime activity phases (`Idle`, `Active`, `Delegating`, `Waiting Input`, and `Error`) derived factually from active agents, ephemeral subagents, and pending user input states.
+- **Real-Time Stream Coordination**: A single server-side SSE broadcaster (`src/lib/runtime/runtimeStreamBroadcaster.ts`) pushes runtime snapshots with a concurrency limit (`20` simultaneous connections) and `15`s keepalive heartbeats. On the client, `BroadcastChannel` leader-follower election synchronizes updates across browser tabs, pauses inactive hidden tabs via `document.hidden`, recovers from `bfcache` via `pageshow`, applies a `5`s grace period before surfacing temporary stream interruptions, and falls back to HTTP polling on `/api/runtime` every `2500` ms when SSE is unavailable.
+- **Automatic Timezone Formatting**: Timestamps are formatted automatically in the browser or system local timezone using `Intl.DateTimeFormat`, with an optional server-side IANA timezone override via `APP_TIMEZONE` (`src/lib/runtime/timezone.ts`).
+- **Bilingual UI (i18n)**: Supports English (`en`, default) and Indonesian (`id`) through `LocaleProvider` and `LocaleToggle`, persisted in browser `localStorage`.
+- **Authentication Enabled by Default**: Access to dashboard views and runtime endpoints requires authentication (`AUTH_ENABLED=true` by default) unless explicitly disabled for localhost-only usage.
+- **Theming and Motion Accessibility**: Built with a five-color design palette defined in `src/lib/themeColors.ts` and `tailwind.config.ts`, Light and Dark modes (`ThemeProvider`), and `@media (prefers-reduced-motion: reduce)` rules in `src/app/globals.css`.
 
-| Nama Palet | Nilai DEFAULT | Keterangan Skala |
-| :--- | :--- | :--- |
-| `dark_teal` | `#1a535c` | Skala `100` (`#051112`) hingga `900` (`#c2e8ee`) |
-| `strong_cyan` | `#4ecdc4` | Skala `100` (`#0c2c2a`) hingga `900` (`#dbf5f3`) |
-| `mint_cream` | `#f7fff7` | Skala `100` (`#006400`) hingga `900` (`#fdfffd`) |
-| `grapefruit_pink` | `#ff6b6b` | Skala `100` (`#480000`) hingga `900` (`#ffe1e1`) |
-| `royal_gold` | `#ffe66d` | Skala `100` (`#483c00`) hingga `900` (`#fffae1`) |
+## Quick Install
 
-Selain palet utama tersebut, `src/lib/themeColors.ts` mendefinisikan token `CHART_SERIES_COLORS` untuk seri grafik mode terang dan mode gelap dengan rasio kontras non-teks Light Mode minimal `3:1`, serta `src/app/globals.css` menyediakan aturan `@media (prefers-reduced-motion: reduce)` pada `@layer base` untuk menonaktifkan animasi gerakan, scroll halus, dan transisi spasial saat preferensi pengurangan gerak sistem aktif.
+All installation workflows operate in user-space without root or administrator privileges.
+
+### Option 1: Cross-Platform Interactive Installer
+
+The `install/` directory provides interactive installers that configure `.env`, generate `AUTH_PASSWORD_HASH` and `AUTH_SECRET`, and optionally build and launch the application in **Docker Compose mode (primary)** or **local Node.js mode**.
+
+#### Linux / macOS
+
+```bash
+./install/install.sh
+```
+
+Supported flags:
+
+- `--env-file <path>`: Write the configuration to a custom `.env` file path (default: `.env` in the project root).
+- `--no-start`: Generate `.env` without installing dependencies, building, or starting the runtime.
+- `--dry-run`: Print the configuration summary without writing files or starting services.
+- `--help`: Display CLI usage information.
+
+#### Windows (Batch or PowerShell)
+
+Using Command Prompt:
+
+```bat
+install\install.bat
+```
+
+Or directly using PowerShell (`5.1+`):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install\install.ps1
+```
+
+Supported parameters for `install.ps1` (also forwarded by `install.bat`):
+
+- `-EnvFile <path>`: Write the configuration to a custom `.env` file path.
+- `-NoStart` / `-EnvOnly`: Write `.env` only and skip dependency installation, builds, and service startup.
+- `-Help`: Display parameter help.
+
+Installer behavior across platforms:
+
+- Auto-detects the default host workspace (`$PWD`) and Antigravity CLI runtime directory (`$HOME/.gemini/antigravity-cli` on Linux/macOS, `%USERPROFILE%\.gemini\antigravity-cli` on Windows).
+- Validates path inputs against control characters, quotes, and shell metacharacters, and rejects symlink/reparse-point `.env` targets.
+- Writes `.env` atomically with restricted file permissions (`0600` on Linux/macOS, owner-and-SYSTEM NTFS ACL on Windows).
+- Generates password hashes via `scripts/hash-password.mjs` using local Node.js, or falls back to an isolated `node:20-alpine` Docker container when local Node.js is not installed.
+
+### Option 2: Manual `.env` Setup
+
+1. Copy the template file:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Generate a `scrypt` password hash and 64-character hex `AUTH_SECRET`:
+
+   ```bash
+   npm run auth:hash
+   ```
+
+3. Update `.env` with your `HOST_WORKSPACE_PATH`, `HOST_RUNTIME_PATH`, `AUTH_PASSWORD_HASH`, and `AUTH_SECRET`.
+4. Start the service using Docker Compose:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Or run locally with Node.js (`>=20.9.0`):
+
+   ```bash
+   npm ci
+   npm run build
+   node --env-file=.env ./node_modules/next/dist/bin/next start -H 127.0.0.1 -p 8888
+   ```
+
+## Authentication
+
+Dashboard authentication is enabled by default (`AUTH_ENABLED=true`) and follows a fail-closed security model. If `AUTH_ENABLED=true` and either `AUTH_PASSWORD_HASH` or `AUTH_SECRET` (minimum `32` characters) is missing or invalid, API routes return HTTP `503` and page requests redirect to `/login`.
+
+### Security Mechanism
+
+- **Password Hashing (`src/lib/auth/password.ts`)**: Passwords are hashed and verified with Node.js `crypto.scrypt` (`N=65536, r=8, p=1`, 16-byte random salt, 64-byte derived key) stored in `scrypt$<saltHex>$<derivedKeyHex>` format. Verification uses `crypto.timingSafeEqual`; usernames are compared in constant time via SHA-256 digests.
+- **Session Cookies (`src/lib/auth/session.ts`)**: Successful login issues an `HttpOnly`, `SameSite=Lax` cookie named `agy_session` signed with Web Crypto `HMAC-SHA256`. Default session TTL is `43200` seconds (`12` hours), configurable via `AUTH_SESSION_TTL_SECONDS`.
+- **In-Memory Rate Limiter (`src/lib/auth/rateLimit.ts`)**: Limits failed login attempts to `5` attempts within a `60`-second window (returning HTTP `429` with a `Retry-After` header) and bounds memory usage to `1024` tracked client entries.
+- **Middleware & Explicit API Guards**: `src/proxy.ts` enforces session checks across all non-public pages and API routes. Additionally, `/api/runtime` (`src/app/api/runtime/route.ts`) and `/api/runtime/stream` (`src/app/api/runtime/stream/route.ts`) invoke `requireApiSession` (`src/lib/auth/requestGuard.ts`) explicitly, and active SSE streams re-validate session tokens periodically.
+- **Public Routes**: `/login`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/session`, `/api/health`, `/icon.svg`, `/favicon.ico`, and `/_next/*` remain accessible without an active session so login, session inspection, and container health checks function properly.
+
+### Credential Management Utilities
+
+- **CLI Hash & Secret Generator (`npm run auth:hash`)**: Executes `scripts/hash-password.mjs` using interactive hidden TTY input or `--stdin` (CLI password arguments are rejected to avoid process-list exposure). Supports `--hash-only`, `--secret-only`, and `--json`.
+- **Credential Update Scripts**:
+  - Linux / macOS: `./install/set-password.sh [--env-file <path>]`
+  - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File .\install\set-password.ps1 [-EnvFile <path>]`
+  Both scripts update `AUTH_USERNAME` and `AUTH_PASSWORD_HASH` in `.env` (and generate `AUTH_SECRET` if empty) without altering other environment variables.
+
+### Localhost Bypass & Reverse Proxy Notes
+
+- **Localhost-Only Bypass**: Setting `AUTH_ENABLED=false` disables login enforcement. This configuration is intended strictly for localhost bindings (`127.0.0.1`, `localhost`, or `::1`), and the interactive installers disallow `AUTH_ENABLED=false` when `BIND_ADDRESS` is not a localhost address.
+- **Network Binding & HTTPS Reverse Proxy**: `docker-compose.yaml` binds the exposed port to `BIND_ADDRESS=127.0.0.1` by default. If you expose the application externally, keep `BIND_ADDRESS=127.0.0.1` or bind behind an HTTPS reverse proxy with `TRUST_PROXY=true`. Enabling `TRUST_PROXY=true` instructs `isHttpsRequest` (`src/lib/auth/requestGuard.ts`) to inspect `X-Forwarded-Proto` for setting the cookie `Secure` flag and instructs `getClientIdentifier` (`src/lib/auth/rateLimit.ts`) to read `X-Forwarded-For` / `X-Real-IP` for per-client rate limiting. When `TRUST_PROXY=false`, forwarding headers are ignored.
 
 ## User Guide
 
-### Akses Aplikasi
+### Accessing the Application
 
-Aplikasi berjalan pada port `8888` (terikat ke `0.0.0.0:8888`) dengan akses terbuka terbatas di jaringan lokal tanpa mekanisme login:
+By default, the service listens on `http://127.0.0.1:8888`. When `AUTH_ENABLED=true`, unauthenticated requests redirect to `/login`.
 
-- **Akses Lokal**: `http://localhost:8888`
-- **Akses Jaringan LAN**: `http://<host-ip>:8888` (contoh alamat aktual host: `http://192.168.0.190:8888`)
+### Core Features
 
-### Fitur Utama
+1. **Interactive 3D Workspace (`/`)**
+   - Renders a procedural `Three.js` office (`Landscape`, `Area`, `Avatar`, `Properti`, `WorkstationProps`, `ServerRackBuilder`, `Dekorasi`, `Blueprint`, and A* `Navigation`) using shared geometry/material pools (`src/lib/three/sharedAssets.ts`) without external `.glb`/`.gltf` model downloads.
+   - Divided into five rooms and zones (`src/lib/three/area.ts`):
+     - **`Working Area`**: Dynamic workstations scaled by hierarchy tier (`utama`, `orkestrator`, `pengawas`, `spesialis`, `otomatis`), reactive workstation monitors and power LEDs (`coding`, `terminal`, `orchestrating`, `reading`, `researching`, `thinking`, blinking red on `error`/`killed`), mechanical keyboards, mice, specialty desk props, ephemeral subagents (`ephemeralSubagents`, translucent with tablet animations), anti-idle grace delay (`4` seconds), and the North wall LED wallboard displaying active tasks, connection status badge, working agent counts, manual edit badges, localized timestamps, multi-column active jobs, and the five generic activity phases (`Idle`, `Active`, `Delegating`, `Waiting Input`, `Error`).
+     - **`Server Area`**: Dynamic server racks (`ServerRackBuilder`) for each non-hidden root workspace folder (`code`, `docs`, `trash`, `workspace`) with priority LEDs (`manual` blinking gold, `agent_active` pulsing cyan, `dirty` steady amber, `clean` green) and physical avatar rack visits (`6`s visit duration with `25`s per-folder cooldown).
+     - **`Lounge Area`**: Idle relaxation slots (sofa, coffee mugs, reading chairs, game beanbags/console, dining table, and 3 pantry slots) plus A* strolling across 14 `LOUNGE_STROLL_POINTS`.
+     - **`Corridor`**: Glass-walled connector between `Working Area` and `Lounge Area` with two-way right-lane A* navigation.
+     - **`Outdoor Area`**: Exterior terrain, walkways, trees, bushes, and garden lamps.
+   - **Camera & Keyboard Controls (`src/lib/three/officeScene.ts`)**:
+     - Mouse/touch `OrbitControls` (orbit, pan, zoom; `1`-finger rotate, `2`-finger dolly/pan).
+     - Keyboard `W`, `A`, `S`, `D` horizontal movement (`Shift` for `1.6x` speed).
+     - Automatic render pause when `document.hidden` is true, plus centralized WebGL resource disposal.
+   - **Blueprint Mode (`src/lib/three/blueprint.ts`)**:
+     - Displays an `86 x 54` unit X-ray overlay grid (`43 x 27` cells, `2 x 2` units each, indexed `A1` through `AQ27`) with elevated avatar render ordering (`950`-`960` above grid `900`-`920`), lounge stroll markers, static corridor lanes, and live dynamic A* agent paths (`visit`, `transition`, `lounge_walk`).
 
-1. **Ruang Kerja 3D Interaktif (`/`)**
-   - Merender lingkungan kantor virtual secara real-time (target 60 FPS) dengan modul prosedural 3D (`Landscape`, `Area`, `Avatar`, `Properti`, `WorkstationProps`, `ServerRackBuilder`, `Dekorasi`, `Blueprint`, serta `Navigation` berbasis algoritma A*) tanpa aset eksternal `.glb`/`.gltf`, dengan pemakaian pool geometri dan material statis bersama melalui `src/lib/three/sharedAssets.ts`.
-   - Mencakup 5 area ruangan (`src/lib/three/area.ts` dan `src/lib/three/landscape.ts`):
-     - **`working area`**:
-       - Meja kerja dinamis sesuai tier hirarki (`utama`, `orkestrator`, `pengawas`, `spesialis`, `otomatis`) dengan skala adaptif di dalam batas aman ruangan.
-       - Monitor V-stand metalik dengan tiang miring `8` derajat, layar miring `4` derajat, bezel 3 sisi, serta tampilan layar dan LED daya reaktif sesuai aktivitas (`coding`, `terminal`, `orchestrating`, `reading`, `researching`, `thinking`), berkedip merah pada kondisi `error`/`killed`, dan padam saat avatar tidak sedang bekerja di meja. Sinkronisasi layar monitor hanya memutakhirkan meja saat dirty counter `getWorkingDeskVersion()` berubah (`src/lib/three/officeScene.ts` dan `src/lib/three/avatar.ts`).
-       - Keyboard mekanikal miring `6` derajat bertekstur layout QWERTY lengkap (`Esc`, deret fungsi `F1`-`F12`, `Enter`, `Spacebar`).
-       - Mouse ergonomis gelap (`0x1e293b`) di atas mousepad kain terang kontras (`0xdbeafe` bertepi `0x0284c7`), ditambah properti meja khusus per spesialisasi `agentId` (`WorkstationProps`).
-       - Postur duduk ergonomis dan animasi mengetik realistis (burst mengetik, jeda berpikir, transisi ke mouse pada aktivitas `coding`, serta lirikan kepala).
-       - Wallboard LED dinding utara (`Dekorasi`) yang menampilkan pekerjaan aktif, status koneksi, jumlah agent bekerja, badge edit manual folder, waktu WIB, daftar aktivitas berjalan multi-kolom, serta strip 7 tahap alur kerja (`1.Prompt`, `2.Delegasi`, `3.Orkestrasi`, `4.Eksekusi`, `5.Audit`, `6.Hasil`, `7.Memory`).
-       - Subagent semi-transparan sementara (`ephemeralSubagents`, opasitas dasar `0.56` dengan efek fade-out `0.5` detik) yang berdiri membawa tablet di samping meja agent induk atau slot overflow.
-       - Grace timer anti-idle-to-lounge selama `4` detik (`IDLE_LEAVE_DESK_GRACE_SECONDS`) untuk menahan avatar tetap di meja kerja sebelum berpindah ke `lounge area` saat status baru beralih menjadi `idle`.
-       - Status menunggu dependensi siklus kerja (`runtimeReaders.ts` dan `runtimeService.ts`) yang mempertahankan status aktif agent induk (termasuk `coordinator-agent`) dengan keterangan `Menunggu hasil ...` selama delegasi/subagent masih berjalan, serta menampilkan status `Menunggu jawaban pengguna` dan badge amber berdenyut `MENUNGGU FEEDBACK` saat menunggu input pengguna.
-     - **`server area`**:
-       - Rak server dinamis (`ServerRackBuilder`) untuk setiap folder kerja non-tersembunyi di root workspace (dikategorikan sebagai `code`, `wiki_memory`, `wiki_knowledge`, `wiki_glosarium`, `trash`, atau `workspace`) lengkap dengan ornamen pembeda dan indikator LED aktif berprioritas (`manual` kuning emas berkedip, `agent_active` cyan berdenyut, `dirty` amber stabil, dan `clean` hijau).
-       - Kunjungan fisik avatar aktif ke depan rak server target selama `6` detik (`RACK_VISIT_DURATION_SECONDS`) dengan pose pengecekan tablet dan jeda cooldown `25` detik per folder sebelum kembali ke posisi kerja asal.
-       - Panel `RackInspectorDrawer` dapat dibuka melalui klik unit rak server pada kanvas 3D maupun melalui kontrol keyboard pada panel **Rak Server** di `CameraControlMenu`.
-     - **`lounge area`**:
-       - Aktivitas santai idle duduk dan berdiri presisi (`LOUNGE_ACTIVITY_SLOTS`): duduk di sofa (`sitting_sofa`), minum kopi (`drinking_coffee`), membaca di 4 kursi baca (`reading_book`), bermain game di 2 beanbag (`playing_game`), makan di meja makan 6 kursi (`eating`), serta 3 titik pantry di dinding barat (`using_pantry`: `Cuci di Pantry`, `Di Microwave`, dan `Ambil Minum`).
-       - Aktivitas jalan santai fleksibel (`walking_lounge`) berbasis pathfinding A* (`OfficeNavigationGrid`) menuju 14 titik `LOUNGE_STROLL_POINTS` dengan langkah indeks koprima agar tersebar merata, disertai jeda berdiri melihat sekeliling (`2.5` hingga `5.4` detik) dan rotasi berkala antar aktivitas santai.
-     - **`coridor`**: koridor berdinding dan beratap kaca transparan yang menghubungkan `working area` dan `lounge area` dengan pembagian lajur kanan dua arah pada navigasi A*.
-     - **`outdoor area`**: area pelataran luar bangunan yang mencakup fondasi tanah, hamparan rumput, jalur pejalan kaki depan, pohon, semak hias, dan lampu taman.
-   - **Kontrol Kamera dan Efisiensi Render (`src/lib/three/officeScene.ts`)**:
-     - Mendukung orbit, pan, dan zoom dengan mouse (`OrbitControls`), navigasi keyboard horizontal `WASD` (ditambah `Shift` untuk percepatan `1.6x`), serta gestur sentuh (`1` jari rotate, `2` jari dolly/pan).
-     - Mode `Tour` mengikuti target pada sudut elevasi `28` derajat dengan perpindahan fokus setiap `15` detik.
-     - Menjeda siklus render WebGL secara otomatis saat tab browser tidak aktif melalui `document.hidden` dan menjalankan guard pembersihan sumber daya WebGL terpusat (`cleanupAllResources`) pasca-inisialisasi `WebGLRenderer` baik saat `dispose` normal maupun saat terjadi kegagalan inisialisasi.
-   - **Mode Blueprint (`src/lib/three/blueprint.ts`)**:
-     - Menampilkan overlay grid berukuran `86 x 54` unit (`43 x 27` sel berukuran `2 x 2` unit dengan kode sel `A1` hingga `AQ27`).
-     - Menggunakan konfigurasi `fog: false` dan material X-ray anti-oklusi (`depthTest: false`, `depthWrite: false`, `transparent: true`).
-     - Menerapkan layering khusus avatar (`renderOrder` `950` untuk mesh tubuh, `955` untuk indikator/amplop, dan `960` untuk sprite badge di atas grid `900`-`920`) sehingga avatar tetap terlihat utuh dan tidak terhalang grid.
-     - Memvisualisasikan penanda 14 titik jelajah lounge (`LOUNGE_STROLL_POINTS`), rute koridor statis dua arah (`BlueprintRouteStatic`), serta rute A* dinamis aktif (`BlueprintRouteDynamic`: `visit`, `transition`, `lounge_walk`) dengan pembaruan buffer vertex in-place (`Float32Array` dan `BufferAttribute`) serta pool marker waypoint persisten per agent.
-     - Dilengkapi HUD inspeksi (`BlueprintControlMenu`) untuk memantau koordinat dunia (`X`, `Y`, `Z`), kode sel, nama area, nama objek, mengunci atau melepas kunci sel saat diklik, serta menyalin ringkasan inspeksi ke clipboard.
+2. **Four-Corner Floating Menu & Inspector Drawers (`src/components/floating/`)**
+   - **Top-Left (`SidebarTrigger`)**: Opens and closes the full navigation drawer.
+   - **Top-Right (`TelemetryWidget`)**: Collapsed by default with live connection status badge; expands to show `Agent`, `Token Usage`, `Progress`, `Server Area`, `Logs` and `History` counts, localized update timestamp, `Waiting for User Feedback` banner when active, and active agent job rows.
+   - **Bottom-Left (`CameraControlMenu` & `BlueprintControlMenu`)**:
+     - `Follow Agent`: Lock camera onto a specific agent or open its detail inspector.
+     - `Tour`: `Auto Follow` (cycles all agents every `15` seconds) or `Follow Active Agents` (cycles active agents in the working area at `28`-degree elevation, returning to overview when idle).
+     - `Server Racks`: Keyboard-accessible rack selector that focuses the camera on the Server Area and opens `RackInspectorDrawer`.
+     - `Blueprint Mode`: Toggles the blueprint overlay and inspection HUD showing world coordinates (`X`, `Y`, `Z`), cell code, area name, object name, pin/unpin controls, and clipboard copy.
+   - **Bottom-Right (`ViewportControlMenu` & Visibility Toggle)**: `Reset Viewpoint`, `Zoom In`, `Zoom Out`, `Focus Area` (5 room presets), `Fullscreen`, `LocaleToggle` (`EN` / `ID`), `ThemeToggle` (`Light` / `Dark`), and the floating-menu visibility toggle button (`HomepageShell.tsx`).
+   - **Inspector Drawers**:
+     - `AgentInspectorDrawer`: Displays tier, operational status, health (`Normal`, `Error`, `Killed`), current activity, average latency, undelivered message queue, last active timestamp, target file/folder, last command, active interaction, error details, latest thinking summary, and camera follow controls.
+     - `RackInspectorDrawer`: Displays folder name, relative path, category (`Source Code`, `Documents`, `Trash`, `Workspace`), manual activity badge, item count, last modified timestamp, Git repository status (branch, clean/dirty count, last commit hash/message), and last activity source/summary.
 
-2. **Floating Menu 4 Sudut dan Panel Inspeksi (`src/components/floating/`)**
-   - **Kiri Atas (`SidebarTrigger`)**: Tombol pemicu untuk membuka dan menutup panel drawer Sidebar navigasi utama.
-   - **Kanan Atas (`TelemetryWidget`)**: Widget telemetri real-time yang secara default tampil dalam keadaan terlipat (collapsed) dengan indikator status koneksi, dan dapat diperluas dengan batas tinggi gulir (`max-h-[calc(100dvh-8.5rem)]`) untuk melihat ringkasan metrik operasional (`Agent`, `Token Usage`, `Progress`, `Server Area`, hitungan `Logs` dan `History`, stempel waktu WIB, status runtime, banner `Menunggu Feedback Pengguna` saat aktif, serta daftar pekerjaan aktif yang dihitung secara lazy hanya saat widget diperluas).
-   - **Kanan Bawah (`ViewportControlMenu` dan Kontrol Visibilitas Menu)**: `ViewportControlMenu` menyediakan kontrol navigasi tampilan 3D (`Reset Sudut Pandang`, `Zoom In`, `Zoom Out`, `Fokus Area` untuk `Working Area`, `Server Area`, `Lounge Area`, `Coridor`, dan `Outdoor Area` dengan penyesuaian lebar popover pada layar sempit `w-[min(16rem,calc(100vw-5.5rem))]`, serta `Layar Penuh`) dan `ThemeToggle` (`Light Mode`/`Dark Mode`). Tepat di sisi kanannya tersedia tombol untuk menyembunyikan atau menampilkan seluruh floating menu pada kanvas 3D (`HomepageShell.tsx`).
-   - **Kiri Bawah (`CameraControlMenu` dan `BlueprintControlMenu`)**: `CameraControlMenu` menyediakan kontrol `Follow Agent` (lengkap dengan tombol aksi inspeksi detail per agent), mode `Tour` (`Auto Follow` untuk seluruh agent dan `Follow Agent Aktif` khusus agent yang sedang bekerja) pada sudut elevasi `28` derajat dengan perpindahan fokus setiap `15` detik, serta panel **Rak Server** untuk membuka `RackInspectorDrawer` melalui keyboard. `BlueprintControlMenu` menyediakan tombol toggle Mode Blueprint beserta HUD inspeksi grid dan objek dengan pengumuman `aria-live="polite"` terbatas pada ringkasan sel terkunci dan status salin clipboard (`Tersalin`/`Salin`).
-   - **Panel Inspeksi Agent (`AgentInspectorDrawer`)**: Drawer sisi kanan yang dapat dibuka melalui klik avatar agent pada kanvas 3D maupun tombol aksi inspeksi pada `CameraControlMenu`, dilengkapi focus trap (`useDialogFocusTrap`) serta formatter waktu WIB terpusat (`formatTimestampWib`), menampilkan tier hirarki, status operasional (`Active`/`Idle`), status kesehatan (`Normal`/`Error`/`Killed`), aktivitas saat ini, rata-rata latensi, antrean pesan, aktivitas terakhir WIB, target file/folder, perintah terakhir, interaksi aktif, detail error, pemikiran terakhir, serta kontrol follow kamera.
-   - **Panel Inspeksi Rak Server (`RackInspectorDrawer`)**: Drawer sisi kanan yang dapat dibuka melalui klik rak server pada kanvas 3D maupun panel **Rak Server** di `CameraControlMenu`, dilengkapi focus trap (`useDialogFocusTrap`) dan formatter WIB terpusat (`formatTimestampWib`), menampilkan nama folder, path relatif, kategori folder, badge aktivitas manual, jumlah item, waktu perubahan terakhir WIB, status Git (branch, kondisi bersih/dirty, hash dan pesan commit terakhir), serta sumber dan ringkasan aktivitas terakhir.
+3. **Sidebar & Logout (`src/components/Sidebar.tsx`)**
+   - Provides navigation across `/`, `/monitoring/token-usage`, `/monitoring/progress`, `/monitoring/logs`, and `/history`, along with `LocaleToggle` and a `Logout` button (rendered when `AUTH_ENABLED=true`, calling `POST /api/auth/logout` and redirecting to `/login`).
 
-3. **Sidebar Penuh**
-   - Menyediakan navigasi utama antara seluruh rute aplikasi:
-     - Homepage 3D (`/`)
-     - Monitoring: Token Usage (`/monitoring/token-usage`)
-     - Monitoring: Progress (`/monitoring/progress`)
-     - Monitoring: Logs (`/monitoring/logs`)
-     - History (`/history`)
-   - Mendukung mode drawer responsif pada layar berukuran kecil maupun saat dibuka dari `SidebarTrigger`.
+4. **Monitoring & History Pages**
+   - **Token Usage (`/monitoring/token-usage`)**: Scope selector (`Active Session`, `Today`, `All Recorded Sessions` with factual fallback when no active session exists), summary cards (`Total Tokens`, `Input`, `Cache Read`, `Output`, `Cache Hit Ratio`, `Detected Models`), modular `Apache ECharts` trend graph (`TokenUsageChart.tsx`), model breakdown table, and recent token sample table.
+   - **Progress (`/monitoring/progress`)**: Current active task banner, progress summary cards, active checklist (`update_steps`), per-agent delegation tree and latency, and session progress bars.
+   - **Logs (`/monitoring/logs`)**: Two keyboard-accessible tabs: `Runtime Logs` (structured transcript logs filtered by level, agent, and search query with `20`-item client-side pagination) and `Workspace Activity` (`Git`, `Docs`, `Trash`, and `Folder` events attributed to `Agent`, `Manual User`, or `System` with source/category filters, search, and `20`-item pagination).
+   - **History (`/history`)**: Workspace activity history from `history.jsonl` with status filter, search, localized timestamps, and `20`-item pagination.
 
-4. **Halaman Monitoring dan History**
-   - **Token Usage (`/monitoring/token-usage`)**: Menampilkan filter cakupan waktu/sesi (`Sesi Aktif` sebagai default dengan fallback otomatis faktual ke `Hari Ini (WIB)` atau `Semua Sesi Terbaca` saat tidak ada sesi aktif sesuai Zero Dummy Policy), kartu ringkasan token (`Total Token`, `Input`, `Cache Read`, `Output`, `Cache Hit Ratio`, `Model Terdeteksi`) yang dihitung ulang konsisten dengan rumus backend (`src/lib/runtime/tokenMetrics.ts`), grafik `Apache ECharts` dengan import modular (`echarts/core`, `LineChart`, `GridComponent`, `LegendComponent`, `TooltipComponent`, `CanvasRenderer`), konfigurasi `tooltip.confine: true`, identitas `agentId` pada tooltip, dan palet seri `CHART_SERIES_COLORS` (rasio kontras Light Mode >= `3:1`), tabel perbandingan per model, serta sampel penggunaan token terbaru lengkap dengan kolom `Agent`, `Input`, `Cache Read`, `Output`, `Total Token`, dan `Cache Hit Ratio` secara real-time.
-   - **Progress (`/monitoring/progress`)**: Menampilkan tugas aktif saat ini, kartu ringkasan metrik progres, checklist tugas aktif (`update_steps`), pohon delegasi dan latensi per agent, serta bilah progres sesi runtime secara real-time.
-   - **Logs (`/monitoring/logs`)**: Menyediakan dua tab aksesibel, yaitu tab `Log Runtime` (catatan langkah transkrip runtime lengkap dengan badge identitas `agentName`/`agentId` dan `sessionLabel`, filter `Level`, filter `Agent`, pencarian teks yang mencocokkan pesan, sumber, ID, `agentId`, `agentName`, `conversationId`, dan `sessionLabel`, serta pagination sisi klien `MonitoringPagination` sebanyak `20` item per halaman) dan tab `Aktivitas Workspace` (ringkasan aktivitas `Git`, `Wiki`, `Trash`, dan `Folder` lintas workspace dengan atribusi `Agent`, `Manual User`, dan `Sistem`, filter sumber `Semua`/`Agent`/`Manual User`/`Sistem`, filter kategori `Semua`/`Git`/`Wiki`/`Trash`/`Folder`, pencarian teks, serta pagination sisi klien `MonitoringPagination` sebanyak `20` item per halaman).
-   - **History (`/history`)**: Menampilkan daftar riwayat aktivitas workspace dari `history.jsonl` beserta filter status, pencarian teks, waktu WIB terpusat (`formatTimestampWib`), dan pagination sisi klien (`MonitoringPagination`, `20` item per halaman).
-   - **Aksesibilitas, Pemformatan Waktu, dan Penanganan Error Terpusat**: Seluruh halaman pemantauan menggunakan formatter waktu `formatTimestampWib` (`src/components/monitoring/runtimeViewUtils.ts`) dan guard status `RuntimeStatusGuard`. Antarmuka menerapkan skip-link `#main-content` pada `SubPageShell`, heading `<h1 className="sr-only">` pada `HomepageShell`, target sentuh tombol minimal `44px` (`min-h-[2.75rem]` / `min-w-[2.75rem]`), focus trap serta pemulihan fokus saat menekan `Escape` (`useDialogFocusTrap` untuk drawer/modal dan `useDismissibleLayer` untuk popover), serta batas error `src/app/error.tsx` dan `src/app/global-error.tsx` dengan `role="alert"` dan tombol pemulihan/muat ulang (`Coba Lagi`, `Coba Pulihkan`, `Muat Ulang Penuh`).
+5. **Login (`/login`)**
+   - Displays session pre-check, username and password fields with visibility toggle, localized validation and rate-limit error messages, `LocaleToggle`, `ThemeToggle`, and safe internal `next` query redirect validation.
 
-### Status Kekosongan dan Gangguan Koneksi
+6. **Empty & Disconnected States**
+   - When host mounts are unavailable, partially connected, or contain no operational data, `RuntimeStatusState` displays factual waiting, empty, or disconnected banners without rendering dummy avatars, racks, charts, or logs.
 
-Apabila direktori mount runtime atau workspace belum tersedia, koneksi backend terputus, atau belum ada aktivitas operasional yang tercatat, antarmuka menampilkan indikator `empty state` atau `disconnected state` secara faktual (`RuntimeStatusState`). Sistem tidak merender avatar, rak server, grafik, maupun data log tiruan dalam kondisi tersebut.
+## Configuration
 
-### Fitur yang Ditunda
+The following environment variables are read by `docker-compose.yaml`, `.env.example`, `src/lib/auth/`, `src/lib/runtime/timezone.ts`, and `src/lib/runtime/runtimeConfig.ts`:
 
-Sesuai keputusan pengguna pada PRD `v1.6.1` (`TBD-08`), fitur `Setting` dan komponen `Footer` ditunda dari rilis fase awal. Keduanya tidak ditampilkan sebagai menu maupun elemen placeholder tanpa fungsi.
+| Variable | Default Value | Description |
+| :--- | :--- | :--- |
+| `BIND_ADDRESS` | `127.0.0.1` | Host IP address bound by Docker Compose (`docker-compose.yaml`). Use `0.0.0.0` only behind a trusted HTTPS reverse proxy. |
+| `PORT` | `8888` | Host TCP port exposed by Docker Compose and mapped to container port `8888`. |
+| `APP_UID` | `1000` | Host user ID mapped to the non-root `nextjs` container user during build and `tmpfs` mount permissions. |
+| `APP_GID` | `1000` | Host group ID mapped to the non-root `nextjs` container user during build and `tmpfs` mount permissions. |
+| `HOST_WORKSPACE_PATH` | `./workspace` | Host path to the workspace root mounted read-only into the container. |
+| `HOST_RUNTIME_PATH` | `./.gemini/antigravity-cli` | Host path to the Antigravity CLI runtime directory mounted read-only into the container. |
+| `WORKSPACE_MOUNT_PATH` | `/host/workspace` | Target path inside the container (or local Node.js path) for reading the workspace root. |
+| `RUNTIME_MOUNT_PATH` | `/host/antigravity-cli` | Target path inside the container (or local Node.js path) for reading Antigravity runtime data. |
+| `APP_TIMEZONE` | *(empty)* | Optional IANA timezone identifier (e.g., `UTC`, `America/New_York`). When empty, timestamps use the browser/system local timezone. |
+| `AUTH_ENABLED` | `true` | Enables (`true`) or disables (`false`) login authentication. |
+| `AUTH_USERNAME` | `admin` | Username required for dashboard login when `AUTH_ENABLED=true`. |
+| `AUTH_PASSWORD_HASH` | *(empty)* | `scrypt` password hash (`scrypt$<saltHex>$<derivedKeyHex>`). Required when `AUTH_ENABLED=true`. |
+| `AUTH_SECRET` | *(empty)* | Secret key (minimum `32` characters) used to sign and verify `HMAC-SHA256` session cookies. Required when `AUTH_ENABLED=true`. |
+| `AUTH_SESSION_TTL_SECONDS` | `43200` | Optional session cookie lifetime in seconds (`12` hours default, parsed in `src/lib/auth/config.ts`). |
+| `TRUST_PROXY` | `false` | Trusts `X-Forwarded-Proto`, `X-Forwarded-For`, and `X-Real-IP` headers when running behind a trusted HTTPS reverse proxy. |
+| `RUNTIME_MAX_RECENT_BRAINS` | `24` | Maximum number of recent `brain/` session directories scanned (`src/lib/runtime/runtimeConfig.ts`). |
+| `RUNTIME_MAX_LOG_ENTRIES` | `250` | Maximum number of structured transcript log entries returned in a snapshot. |
+| `RUNTIME_MAX_HISTORY_ENTRIES` | `50` | Maximum number of history entries read from `history.jsonl`. |
+| `RUNTIME_ACTIVE_WINDOW_MS` | `300000` | Time window (ms) used to evaluate active agent status. |
+| `RUNTIME_CACHE_TTL_MS` | `2000` | In-memory TTL cache duration (ms) for runtime observations, workspace folders, and agent definitions (alias: `OBSERVATION_CACHE_TTL_MS`). |
+| `RUNTIME_MAX_FILE_CACHE` | `256` | Maximum number of `mtimeMs`/size-keyed parsed file entries cached in memory. |
+| `RUNTIME_STREAM_INTERVAL_MS` | `2000` | Server-side SSE snapshot broadcast interval in milliseconds (alias: `STREAM_INTERVAL_MS`). |
+
+Note: `AUTH_SESSION_TTL_SECONDS` and `RUNTIME_*` variables are not listed in `.env.example` or `docker-compose.yaml` `environment:` explicitly, but can be added to `.env` (loaded into the container via `env_file: ./.env` in `docker-compose.yaml`) or supplied to the Node.js process environment.
 
 ## Development Guide
 
-### Tumpukan Teknologi Aktual
+### Technology Stack
 
-Spesifikasi dependensi berikut mengacu langsung pada `package.json`:
+All dependencies listed below are sourced directly from `package.json`:
 
-- **Framework Web**: `Next.js` (`^16.4.6`)
-- **Library UI**: `React` (`^19.3.1`) dan `React DOM` (`^19.3.1`)
-- **Bahasa Pemrograman**: `TypeScript` (`^5.9.3`, cakupan penuh 100% tanpa JavaScript murni)
-- **Styling UI**: `Tailwind CSS` (`^3.4.19`), `PostCSS` (`^8.5.34`), dan `Autoprefixer` (`^10.7.1`)
-- **Engine Visualisasi 3D**: `Three.js` (`^0.187.0`)
-- **Visualisasi Grafik**: `Apache ECharts` (`^6.1.0`)
-- **Ikonografi**: `Font Awesome` (`@fortawesome/fontawesome-svg-core` `^7.3.1`, `@fortawesome/free-solid-svg-icons` `^7.3.1`, `@fortawesome/react-fontawesome` `^3.5.0`)
-- **Linting**: `ESLint` (`^9.39.5`) dan `eslint-config-next` (`^16.4.6`)
+- **Framework**: `Next.js` (`^16.4.6`)
+- **UI Library**: `React` (`^19.3.1`), `React DOM` (`^19.3.1`)
+- **Language**: `TypeScript` (`^5.9.3`)
+- **Styling**: `Tailwind CSS` (`^3.4.19`), `PostCSS` (`^8.5.34`), `Autoprefixer` (`^10.7.1`)
+- **3D Engine**: `Three.js` (`^0.187.0`)
+- **Charts**: `Apache ECharts` (`^6.1.0`)
+- **Icons**: `Font Awesome` (`@fortawesome/fontawesome-svg-core` `^7.3.1`, `@fortawesome/free-solid-svg-icons` `^7.3.1`, `@fortawesome/react-fontawesome` `^3.5.0`)
+- **Linting**: `ESLint` (`^9.39.5`), `eslint-config-next` (`^16.4.6`)
 
-### Struktur Direktori Utama
+### Directory Structure
 
-- `src/app/`: Routing App Router Next.js (halaman `/`, `/monitoring/token-usage`, `/monitoring/progress`, `/monitoring/logs`, `/history`, endpoint API `/api/health`, `/api/runtime`, dan `/api/runtime/stream`, serta `layout.tsx`, `globals.css`, `error.tsx`, dan `global-error.tsx`).
-- `src/components/`:
-  - Komponen UI root dan hook aksesibilitas (`HomepageShell.tsx`, `OfficeCanvas3D.tsx`, `RuntimeProvider.tsx`, `RuntimeStatusState.tsx`, `Sidebar.tsx`, `SubPageShell.tsx`, `ThemeProvider.tsx`, `ThemeToggle.tsx`, `useDialogFocusTrap.ts`, `useDismissibleLayer.ts`).
-  - `src/components/floating/`: Komponen menu sudut dan panel inspeksi (`SidebarTrigger.tsx`, `TelemetryWidget.tsx`, `CameraControlMenu.tsx`, `BlueprintControlMenu.tsx`, `ViewportControlMenu.tsx`, `AgentInspectorDrawer.tsx`, `RackInspectorDrawer.tsx`, `InspectorField.tsx`).
-  - `src/components/monitoring/`: Komponen dan utilitas halaman pemantauan (`TokenUsageView.tsx`, `TokenUsageChart.tsx`, `ProgressView.tsx`, `LogsView.tsx`, `LogsRawTab.tsx`, `LogsActivityTab.tsx`, `LogsEmptyFilterState.tsx`, `HistoryView.tsx`, `MonitoringPagination.tsx`, `RuntimeMetaBar.tsx`, `RuntimeStatusGuard.tsx`, `logsFilterUtils.ts`, `runtimeViewUtils.ts`).
-  - `src/components/runtime/`: Modul transport SSE/polling dan koordinator kepemimpinan tab (`constants.ts`, `helpers.ts`, `leaderCoordinator.ts`, `streamTransport.ts`, `types.ts`).
+- `src/app/`: Next.js App Router routes (`/`, `/login`, `/history`, `/monitoring/token-usage`, `/monitoring/progress`, `/monitoring/logs`), API routes (`/api/health`, `/api/runtime`, `/api/runtime/stream`, `/api/auth/{login,logout,session}`), `layout.tsx`, `globals.css`, `error.tsx`, and `global-error.tsx`.
+- `src/proxy.ts`: Request authentication proxy protecting routes and APIs when `AUTH_ENABLED=true`.
+- `src/components/`: Root UI shell, providers, accessibility hooks, floating corner widgets/drawers (`src/components/floating/`), monitoring views (`src/components/monitoring/`), and SSE/BroadcastChannel transport modules (`src/components/runtime/`).
 - `src/lib/`:
-  - `src/lib/runtime/`: Pembacaan mount read-only, pengayaan aktivitas workspace, streaming SSE (single broadcaster), perhitungan metrik token, konfigurasi env, cache TTL, dan tipe kontrak (`runtimeConfig.ts`, `format.ts`, `runtimeService.ts`, `runtimeReaders.ts`, `runtimeStreamBroadcaster.ts`, `asyncHelpers.ts`, `tokenMetrics.ts`, `agentDefinitions.ts`, `workspaceFolders.ts`, `workspaceActivityReader.ts`, `conversationSummaryReader.ts`, `runtimeTranscriptHelpers.ts`, `ttlCache.ts`, `useRuntimeStream.ts`, `types.ts`).
-  - `src/lib/three/`: Engine scene prosedural `Three.js` (`officeScene.ts`, `landscape.ts`, `area.ts`, `avatar.ts`, `properti.ts`, `workstationProps.ts`, `serverRackBuilder.ts`, `dekorasi.ts`, `blueprint.ts`, `navigation.ts`, `pongScreen.ts`, `sharedAssets.ts`, `utils.ts`, `types.ts`), beserta subdirektori modular:
-    - `src/lib/three/avatar/`: `navigation.ts`, `poses.ts`, `rigBuilder.ts`, `types.ts`.
-    - `src/lib/three/props/`: `deskPropHelpers.ts`, `loungeFurniture.ts`, `specialtyDeskProps.ts`, `workstationBuilder.ts`, `workstationLayout.ts`.
-    - `src/lib/three/scene/`: `cameraRig.ts`, `constants.ts`, `inputHandlers.ts`, `raycast.ts`.
+  - `src/lib/auth/`: Auth config, `scrypt` password verification, `HMAC-SHA256` session signing, rate limiting, and API request guards.
+  - `src/lib/i18n/`: `EN` and `ID` translation dictionaries (`en.ts`, `id.ts`, `index.ts`, `types.ts`).
+  - `src/lib/runtime/`: Read-only runtime and workspace readers, SQLite WAL-safe summary reader, SSE broadcaster, token metrics, timezone formatter, TTL cache, and `RuntimeConfig`.
+  - `src/lib/three/`: Procedural `Three.js` scene, area layout, avatar rigs/poses/navigation (`avatar/`), furniture/workstation props (`props/`), camera/raycast/input controllers (`scene/`), `ServerRackBuilder`, `Dekorasi`, `Blueprint`, and `sharedAssets.ts`.
   - `src/lib/themeColors.ts`, `src/lib/navigation.ts`, `src/lib/icons.ts`.
-- `docs/`: Dokumentasi teknis pendukung (`docs/runtime-schema.md`).
-- `Dockerfile`: Konfigurasi build multi-stage `node:26-alpine` mode standalone dengan user non-root (`APP_UID`/`APP_GID` default `1002`, dilengkapi penanganan bentrokan UID/GID bawaan image), paket `tini` sebagai entrypoint PID 1 (`/sbin/tini --`), paket `git` untuk pembacaan status repositori workspace secara read-only, dan `HEALTHCHECK` ke `/api/health`.
-- `docker-compose.yaml`: Konfigurasi kontainer Docker dengan hardening (`read_only`, `cap_drop: ["ALL"]`, `no-new-privileges`, `stop_grace_period: 15s`), pembatasan sumber daya (`cpus`, `mem_limit`, `pids_limit`), rotasi log `json-file`, `healthcheck` ke `/api/health`, dan mount read-only (`:ro`).
+- `scripts/`: CLI utilities (`hash-password.mjs`).
+- `install/`: Cross-OS user-space installers and credential updaters (`install.sh`, `install.ps1`, `install.bat`, `set-password.sh`, `set-password.ps1`).
+- `docs/`: Technical schema documentation (`docs/runtime-schema.md`).
+- `Dockerfile`: Multi-stage `node:26-alpine` standalone build running as non-root `nextjs` (`APP_UID`/`APP_GID` default `1000`), `tini` PID 1 init, `git` for read-only repository status checks, and `/api/health` healthcheck.
+- `docker-compose.yaml`: Hardened container deployment with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges: true`, `tmpfs` mounts, resource caps, log rotation, and `:ro` host volume mounts.
 
-### Aturan Penulisan Kode
+### Available Scripts
 
-- Kode program ditulis 100% menggunakan `TypeScript` tanpa file JavaScript murni.
-- Styling menggunakan utility class `Tailwind CSS` tanpa CSS custom manual di luar konfigurasi standar `Tailwind CSS` (kecuali aturan `@media (prefers-reduced-motion: reduce)` pada `@layer base` di `src/app/globals.css`).
-- Setiap fungsi didahului komentar berbahasa Indonesia aktif dan formal yang menjelaskan tugas fungsi tersebut secara faktual.
-- Struktur kode menerapkan modularitas, prinsip `Keep It Simple, Stupid` (KISS), dan Zero Dummy Policy.
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Starts the Next.js development server on port `8888`. |
+| `npm run build` | Builds the Next.js standalone production bundle. |
+| `npm run start` | Starts the Next.js production server on port `8888`. |
+| `npm run lint` | Runs ESLint across the codebase. |
+| `npm run typecheck` | Runs TypeScript type checking (`tsc --noEmit`). |
+| `npm run auth:hash` | Runs `scripts/hash-password.mjs` to generate `AUTH_PASSWORD_HASH` and `AUTH_SECRET`. |
 
-### Variabel Lingkungan Konfigurasi
+### Building and Running with Docker Compose (User-Space)
 
-Aplikasi mendukung variabel lingkungan berikut untuk konfigurasi mount, build kontainer, dan parameter runtime (`src/lib/runtime/runtimeConfig.ts` dan `src/lib/runtime/format.ts`):
-
-| Variabel | Nilai Default | Fungsi |
-| :--- | :--- | :--- |
-| `HOST_WORKSPACE_PATH` | `/home/agentdisini/newagy-studio` | Path direktori root workspace pada host yang di-mount ke kontainer (`docker-compose.yaml`) |
-| `HOST_RUNTIME_PATH` | `/home/agentdisini/.gemini/antigravity-cli` | Path direktori runtime Antigravity pada host yang di-mount ke kontainer (`docker-compose.yaml`) |
-| `WORKSPACE_MOUNT_PATH` | `/host/newagy-studio` | Path mount root workspace di dalam kontainer |
-| `RUNTIME_MOUNT_PATH` | `/host/antigravity-cli` | Path mount runtime Antigravity di dalam kontainer |
-| `APP_UID` / `APP_GID` | `1002` / `1002` | Argumen build UID dan GID user non-root runtime pada `Dockerfile` dan `docker-compose.yaml` |
-| `RUNTIME_MAX_RECENT_BRAINS` | `24` | Jumlah maksimum direktori sesi `brain/` terbaru yang dipindai |
-| `RUNTIME_MAX_LOG_ENTRIES` | `250` | Jumlah maksimum entri log transkrip yang dikembalikan |
-| `RUNTIME_MAX_HISTORY_ENTRIES` | `50` | Jumlah maksimum entri riwayat dari `history.jsonl` |
-| `RUNTIME_ACTIVE_WINDOW_MS` | `300000` | Jendela waktu (ms) untuk menentukan status agent aktif |
-| `RUNTIME_CACHE_TTL_MS` | `2000` | Masa berlaku cache observasi runtime, folder workspace, dan definisi agent di memori (alias: `OBSERVATION_CACHE_TTL_MS`) |
-| `RUNTIME_MAX_FILE_CACHE` | `256` | Batas maksimum entri cache LRU parsing file berbasis `mtimeMs` dan ukuran file |
-| `RUNTIME_STREAM_INTERVAL_MS` | `2000` | Interval pembaruan aliran SSE dalam milidetik (alias: `STREAM_INTERVAL_MS`) |
-
-### Validasi Lokal Ramah CPU
-
-Jalankan pemeriksaan tipe TypeScript (`npm run typecheck`) dan lint secara lokal dengan pembatasan inti CPU melalui `taskset`:
+Run all Docker commands from the project root as a non-root user:
 
 ```bash
-taskset -c 0-1 env NODE_OPTIONS="--max-old-space-size=1536" npm run typecheck
-taskset -c 0-1 npm run lint
-```
+# Build and start in detached mode using .env in the project root
+docker compose up -d --build
 
-### Build dan Menjalankan Kontainer Docker (User-Space)
-
-Seluruh operasi Docker dijalankan di tingkat user-space tanpa hak administrator menggunakan Docker Buildx dan Docker Compose. Pembatasan worker kompilasi Next.js (`NEXT_BUILD_WORKERS=1`) dan heap memori telah dikonfigurasi di dalam `Dockerfile`. Kontainer melakukan mount direktori host secara read-only (`:ro`) untuk root workspace dan runtime sesuai definisi pada `docker-compose.yaml`:
-
-```bash
-# Opsi 1: Build image eksplisit dengan Buildx lalu jalankan kontainer
+# Or build explicitly with Docker Buildx using matching host UID/GID
 docker buildx build --load \
-  --build-arg APP_UID="${APP_UID:-1002}" \
-  --build-arg APP_GID="${APP_GID:-1002}" \
-  -t newagy-dash-newagy-dash:latest \
-  /home/agentdisini/newagy-studio/newagy-dash
+  --build-arg APP_UID="${APP_UID:-1000}" \
+  --build-arg APP_GID="${APP_GID:-1000}" \
+  -t agy-visual-office:latest \
+  .
 
-docker compose -f /home/agentdisini/newagy-studio/newagy-dash/docker-compose.yaml up -d --no-build
-
-# Opsi 2: Build dan jalankan ringkas menggunakan Docker Compose (dari direktori project atau dengan flag -f)
-cd /home/agentdisini/newagy-studio/newagy-dash && docker compose up -d --build
-# Atau dari direktori kerja lain:
-docker compose -f /home/agentdisini/newagy-studio/newagy-dash/docker-compose.yaml up -d --build
+docker compose up -d --no-build
 ```
 
 ## Information
 
-- **Lokasi Proyek**: `/home/agentdisini/newagy-studio/newagy-dash/` (pengecualian dari aturan lokasi `./project/*` pada `AGENTS.md` Pasal 3 berdasarkan persetujuan eksplisit pengguna pada PRD `v1.6.1`).
-- **Repositori Git**: Repositori Git mandiri yang terpisah dari repositori Git root workspace dan diabaikan pada file `.gitignore` root.
-- **Port Layanan**: `8888` (terikat pada `0.0.0.0:8888` untuk akses lokal dan jaringan LAN).
-- **Referensi Dokumen Perencanaan**:
-  - Product Requirements Document (`v1.6.1`): `planning/planning-newagy-dash/prd-newagy-dash.md`
-  - Dokumen Inti: `planning/planning-newagy-dash/core-newagy-dash.md`
-  - Timeline Implementasi: `planning/planning-newagy-dash/timeline-newagy-dash.md`
-  - UI Design System: `planning/planning-newagy-dash/ui-design-system-newagy-dash.md`
-- **Pembaruan Terakhir**: 2026-12-14 12:11 WIB (UTC+7)
+- **Package Name**: `agy-visual-office`
+- **Version**: `0.1.0`
+- **Node.js Requirement**: `>=20.9.0` (`.nvmrc`: `v26.13.1`, container base image: `node:26-alpine`)
+- **Default Port**: `8888`
+- **Default Host Bind**: `127.0.0.1`
+- **Container Hardening**: `read_only: true`, `cap_drop: ["ALL"]`, `no-new-privileges: true`, non-root user (`APP_UID`/`APP_GID` default `1000`), `tini` PID 1 entrypoint, `tmpfs` for `/tmp` (`128m`) and `/app/.next/cache` (`64m`), resource limits (`cpus: "4"`, `mem_limit: "2g"`, `pids_limit: 128`), read-only host mounts (`:ro`), and `HEALTHCHECK` against `/api/health`.
+- **HTTP Security Headers (`next.config.ts`)**: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `poweredByHeader: false`, and strict `Content-Security-Policy`.
 
-## Licence
+## License
 
-Proyek ini belum ditetapkan dengan lisensi sumber terbuka eksternal. Seluruh kode sumber dan aplikasi `Newagy Dashboard` digunakan secara terbatas untuk kebutuhan operasional internal pada workspace `newagy-studio`.
+This project is licensed under the GNU General Public License v3.0 (`GPL-3.0`), as declared in `package.json`.

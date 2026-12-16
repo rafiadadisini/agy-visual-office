@@ -3,14 +3,18 @@
 import type { ReactNode } from "react";
 import { useId, useRef } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { InspectorField } from "@/components/floating/InspectorField";
-import { formatLatencyMs, formatNumberId, formatTimestampWib } from "@/components/monitoring/runtimeViewUtils";
+import {
+  formatLocaleLatencyMs,
+  formatLocaleNumber,
+  formatLocaleTimestamp,
+} from "@/components/localeFormat";
 import { useDialogFocusTrap } from "@/components/useDialogFocusTrap";
+import { formatTemplate, type I18nDictionary, type Locale } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type {
   AgentHealthState,
-  AgentHierarchyTier,
-  AgentInteraction,
   RuntimeAgent,
 } from "@/lib/runtime/types";
 
@@ -20,6 +24,7 @@ import type {
 export interface AgentInspectorDrawerProps {
   agent: RuntimeAgent | null;
   agents: readonly RuntimeAgent[];
+  timezone?: string | null;
   isFollowed: boolean;
   isTopLayer?: boolean;
   onFollowAgent: (agentId: string) => void;
@@ -27,67 +32,55 @@ export interface AgentInspectorDrawerProps {
   onClose: () => void;
 }
 
-type AgentWithOptionalWib = RuntimeAgent & {
-  lastActiveAtWib?: string | null;
-};
-
-type InteractionWithOptionalWib = AgentInteraction & {
-  timestampWib?: string | null;
-};
-
-const TIER_LABELS: Record<AgentHierarchyTier, string> = {
-  utama: "Agent Utama",
-  orkestrator: "Orkestrator",
-  pengawas: "Pengawas",
-  spesialis: "Spesialis",
-  otomatis: "Otomatis",
-};
-
 /**
- * Mengembalikan label dan kelas badge Tailwind sesuai kondisi kesehatan operasional agent.
+ * Mengembalikan label terlokalisasi dan kelas badge Tailwind sesuai kondisi kesehatan operasional agent.
  */
-function resolveHealthMeta(healthState: AgentHealthState): { label: string; badgeClass: string } {
+function resolveHealthMeta(
+  healthState: AgentHealthState,
+  t: I18nDictionary,
+): { label: string; badgeClass: string } {
   if (healthState === "error") {
     return {
-      label: "Error",
+      label: t.inspector.agent.health.error,
       badgeClass:
         "border-grapefruit_pink-500/60 bg-grapefruit_pink-900 text-grapefruit_pink-200 dark:border-grapefruit_pink-500/60 dark:bg-grapefruit_pink-100/70 dark:text-grapefruit_pink-500",
     };
   }
   if (healthState === "killed") {
     return {
-      label: "Killed",
+      label: t.inspector.agent.health.killed,
       badgeClass:
         "border-grapefruit_pink-500/60 bg-grapefruit_pink-900 text-grapefruit_pink-200 dark:border-grapefruit_pink-500/60 dark:bg-grapefruit_pink-100/70 dark:text-grapefruit_pink-500",
     };
   }
   return {
-    label: "Normal",
+    label: t.inspector.agent.health.normal,
     badgeClass:
       "border-strong_cyan-400/50 bg-strong_cyan-900 text-strong_cyan-100 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/60 dark:text-strong_cyan-600",
   };
 }
 
 /**
- * Menyusun label waktu aktivitas terakhir agent dalam WIB dengan fallback aman jika belum terisi.
+ * Menyusun label waktu aktivitas terakhir agent dengan fallback terlokalisasi jika belum terisi.
  */
-function resolveLastActiveLabel(agent: AgentWithOptionalWib): string {
-  const explicitWib = agent.lastActiveAtWib?.trim();
-  if (explicitWib) {
-    return explicitWib;
-  }
-  return formatTimestampWib(agent.lastActiveAt, "Belum tercatat");
+function resolveLastActiveLabel(
+  agent: RuntimeAgent,
+  locale: Locale,
+  timezone: string | null,
+  t: I18nDictionary,
+): string {
+  return formatLocaleTimestamp(agent.lastActiveAt, locale, timezone, t.inspector.agent.notRecorded);
 }
 
 /**
- * Menyusun label waktu interaksi aktif antar-agent dalam WIB bila tersedia.
+ * Menyusun label waktu interaksi aktif antar-agent sesuai lokal aktif bila tersedia.
  */
-function resolveInteractionTimeLabel(interaction: InteractionWithOptionalWib): string | null {
-  const explicitWib = interaction.timestampWib?.trim();
-  if (explicitWib) {
-    return explicitWib;
-  }
-  const formatted = formatTimestampWib(interaction.timestamp, "");
+function resolveInteractionTimeLabel(
+  timestamp: string,
+  locale: Locale,
+  timezone: string | null,
+): string | null {
+  const formatted = formatLocaleTimestamp(timestamp, locale, timezone, "");
   return formatted || null;
 }
 
@@ -105,12 +98,14 @@ function resolveAgentDisplayName(agents: readonly RuntimeAgent[], agentId: strin
 export function AgentInspectorDrawer({
   agent,
   agents,
+  timezone = null,
   isFollowed,
   isTopLayer = true,
   onFollowAgent,
   onStopFollow,
   onClose,
 }: Readonly<AgentInspectorDrawerProps>): ReactNode {
+  const { locale, t } = useLocale();
   const headingId = useId();
   const dialogRef = useRef<HTMLElement | null>(null);
 
@@ -120,20 +115,23 @@ export function AgentInspectorDrawer({
     return null;
   }
 
-  const healthMeta = resolveHealthMeta(agent.healthState);
+  const healthMeta = resolveHealthMeta(agent.healthState, t);
   const isUnhealthy = agent.healthState === "error" || agent.healthState === "killed";
   const isActive = agent.status === "active";
   const hasInteractionOrQueue = agent.activeInteraction !== null || agent.undeliveredCount > 0;
   const interactionTimeLabel = agent.activeInteraction
-    ? resolveInteractionTimeLabel(agent.activeInteraction)
+    ? resolveInteractionTimeLabel(agent.activeInteraction.timestamp, locale, timezone)
     : null;
+  const undeliveredLabel = formatTemplate(t.inspector.agent.undeliveredTemplate, {
+    count: formatLocaleNumber(agent.undeliveredCount, locale),
+  });
 
   return (
     <div className="fixed inset-0 z-30 flex justify-end">
       <button
         type="button"
         tabIndex={-1}
-        aria-label="Tutup latar belakang inspeksi agent"
+        aria-label={t.inspector.agent.closeBackdropAriaLabel}
         onClick={onClose}
         className="fixed inset-0 bg-dark_teal-100/35 backdrop-blur-[0.125rem] transition-opacity"
       />
@@ -175,7 +173,7 @@ export function AgentInspectorDrawer({
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center rounded-md border border-dark_teal-700/40 bg-mint_cream-800 px-2 py-0.5 text-[0.7rem] font-medium text-dark_teal-400 dark:border-dark_teal-500/50 dark:bg-dark_teal-300 dark:text-dark_teal-900">
-                {TIER_LABELS[agent.tier]}
+                {t.inspector.agent.tiers[agent.tier]}
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[0.7rem] font-medium ${
@@ -185,7 +183,7 @@ export function AgentInspectorDrawer({
                 }`}
               >
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.statusDot} className="h-2 w-2" />
-                <span>{isActive ? "Active" : "Idle"}</span>
+                <span>{isActive ? t.common.states.active : t.common.states.idle}</span>
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[0.7rem] font-semibold ${healthMeta.badgeClass}`}
@@ -201,7 +199,7 @@ export function AgentInspectorDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup panel inspeksi agent"
+            aria-label={t.inspector.agent.closePanelAriaLabel}
             className="inline-flex min-h-[2.75rem] min-w-[2.75rem] shrink-0 items-center justify-center rounded-lg border border-dark_teal-900 text-dark_teal-500 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
           >
             <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-4 w-4" />
@@ -210,57 +208,56 @@ export function AgentInspectorDrawer({
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
           <InspectorField
-            label="Aktivitas Saat Ini"
-            value={agent.currentActivity ?? "Tidak ada aktivitas aktif yang tercatat."}
+            label={t.inspector.agent.currentActivityLabel}
+            value={agent.currentActivity ?? t.inspector.agent.noCurrentActivity}
           />
 
           <div className="grid grid-cols-2 gap-2">
-            <InspectorField label="Rata-rata Latensi" value={formatLatencyMs(agent.avgLatencyMs)} />
             <InspectorField
-              label="Antrean Pesan"
-              value={
-                agent.undeliveredCount > 0
-                  ? `${formatNumberId(agent.undeliveredCount)} belum terkirim`
-                  : "0 tertunda"
-              }
+              label={t.inspector.agent.avgLatencyLabel}
+              value={formatLocaleLatencyMs(agent.avgLatencyMs, locale, t)}
+            />
+            <InspectorField
+              label={t.inspector.agent.messageQueueLabel}
+              value={agent.undeliveredCount > 0 ? undeliveredLabel : t.inspector.agent.zeroPending}
             />
           </div>
 
           <InspectorField
-            label="Aktivitas Terakhir (WIB)"
-            value={resolveLastActiveLabel(agent)}
+            label={t.inspector.agent.lastActiveLabel}
+            value={resolveLastActiveLabel(agent, locale, timezone, t)}
           />
 
           <InspectorField
-            label="Target File"
+            label={t.inspector.agent.targetFileLabel}
             value={agent.targetFile ?? "-"}
             mono={Boolean(agent.targetFile)}
           />
 
           <InspectorField
-            label="Target Folder"
+            label={t.inspector.agent.targetFolderLabel}
             value={agent.targetFolder ?? "-"}
             mono={Boolean(agent.targetFolder)}
           />
 
           <InspectorField
-            label="Perintah Terakhir"
+            label={t.inspector.agent.lastCommandLabel}
             value={agent.lastCommand ?? "-"}
             mono={Boolean(agent.lastCommand)}
           />
 
           {hasInteractionOrQueue && (
             <section
-              aria-label="Interaksi aktif dan pesan tertunda"
+              aria-label={t.inspector.agent.interactionSectionAriaLabel}
               className="flex flex-col gap-2 rounded-lg border border-strong_cyan-400/50 bg-strong_cyan-900/50 p-3 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/20"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[0.7rem] font-semibold uppercase tracking-wide text-strong_cyan-100 dark:text-strong_cyan-500">
-                  Interaksi & Komunikasi
+                  {t.inspector.agent.interactionTitle}
                 </span>
                 {agent.undeliveredCount > 0 && (
                   <span className="rounded-md border border-royal_gold-300/60 bg-royal_gold-900 px-2 py-0.5 text-[0.7rem] font-semibold text-royal_gold-100 dark:border-royal_gold-500/50 dark:bg-royal_gold-100/60 dark:text-royal_gold-500">
-                    {formatNumberId(agent.undeliveredCount)} belum terkirim
+                    {undeliveredLabel}
                   </span>
                 )}
               </div>
@@ -268,7 +265,9 @@ export function AgentInspectorDrawer({
               {agent.activeInteraction ? (
                 <div className="flex flex-col gap-1 text-xs text-dark_teal-100 dark:text-mint_cream-500">
                   <p className="font-medium">
-                    {agent.activeInteraction.kind === "delegation" ? "Delegasi ke" : "Pesan ke"}{" "}
+                    {agent.activeInteraction.kind === "delegation"
+                      ? t.inspector.agent.delegationTo
+                      : t.inspector.agent.messageTo}{" "}
                     <span className="font-semibold">
                       {resolveAgentDisplayName(agents, agent.activeInteraction.targetAgentId)}
                     </span>
@@ -278,13 +277,15 @@ export function AgentInspectorDrawer({
                   </p>
                   {interactionTimeLabel && (
                     <p className="text-[0.7rem] text-dark_teal-500 dark:text-dark_teal-800">
-                      Waktu (WIB): {interactionTimeLabel}
+                      {formatTemplate(t.inspector.agent.timeLabelTemplate, {
+                        time: interactionTimeLabel,
+                      })}
                     </p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-dark_teal-400 dark:text-dark_teal-900">
-                  Terdapat pesan antar-agent yang menunggu pengiriman.
+                  {t.inspector.agent.queuedMessageFallback}
                 </p>
               )}
             </section>
@@ -292,12 +293,12 @@ export function AgentInspectorDrawer({
 
           {agent.fullError && (
             <section
-              aria-label="Detail error agent"
+              aria-label={t.inspector.agent.errorSectionAriaLabel}
               className="flex flex-col gap-1.5 rounded-lg border border-grapefruit_pink-500/60 bg-grapefruit_pink-900/70 p-3 dark:border-grapefruit_pink-500/50 dark:bg-grapefruit_pink-100/40"
             >
               <div className="flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-wide text-grapefruit_pink-200 dark:text-grapefruit_pink-500">
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.errorTriangle} className="h-3 w-3" />
-                <span>Detail Error</span>
+                <span>{t.inspector.agent.errorTitle}</span>
               </div>
               <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-grapefruit_pink-100 dark:text-mint_cream-500">
                 {agent.fullError}
@@ -307,11 +308,11 @@ export function AgentInspectorDrawer({
 
           {agent.lastThinking && (
             <section
-              aria-label="Ringkasan pemikiran terakhir"
+              aria-label={t.inspector.agent.thinkingSectionAriaLabel}
               className="flex flex-col gap-1.5 rounded-lg border border-dark_teal-900 bg-mint_cream-800 p-3 dark:border-dark_teal-400 dark:bg-dark_teal-300"
             >
               <span className="text-[0.7rem] font-semibold uppercase tracking-wide text-dark_teal-500 dark:text-dark_teal-800">
-                Pemikiran Terakhir
+                {t.inspector.agent.thinkingTitle}
               </span>
               <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-dark_teal-200 dark:text-dark_teal-900">
                 {agent.lastThinking}
@@ -331,7 +332,9 @@ export function AgentInspectorDrawer({
             }`}
           >
             <FontAwesomeIcon icon={DASHBOARD_ICONS.followAgent} className="h-3.5 w-3.5" />
-            <span>{isFollowed ? "Lepas Follow" : "Follow Agent"}</span>
+            <span>
+              {isFollowed ? t.inspector.agent.unfollowAgent : t.inspector.agent.followAgent}
+            </span>
           </button>
 
           <button
@@ -339,7 +342,7 @@ export function AgentInspectorDrawer({
             onClick={onClose}
             className="inline-flex min-h-[2.75rem] items-center justify-center gap-1.5 rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-3.5 py-2 text-xs font-semibold text-dark_teal-200 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:bg-dark_teal-300 dark:text-mint_cream-500 dark:hover:bg-dark_teal-400"
           >
-            <span>Tutup</span>
+            <span>{t.common.actions.close}</span>
           </button>
         </footer>
       </aside>

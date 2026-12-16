@@ -3,10 +3,12 @@
 import type { ReactNode } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
+import { LocaleToggle } from "@/components/LocaleToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useDismissibleLayer } from "@/components/useDismissibleLayer";
 import { DASHBOARD_ICONS } from "@/lib/icons";
-import { OFFICE_AREAS, type FocusableOfficeAreaId } from "@/lib/navigation";
+import { getOfficeAreas, type FocusableOfficeAreaId } from "@/lib/navigation";
 
 /**
  * Mendefinisikan properti kontrol navigasi viewport 3D di sudut kanan bawah.
@@ -33,11 +35,13 @@ export function ViewportControlMenu({
   onZoomOut,
   onFocusArea,
 }: Readonly<ViewportControlMenuProps>): ReactNode {
+  const { t } = useLocale();
   const areaMenuId = useId();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const areaTriggerRef = useRef<HTMLButtonElement | null>(null);
   const dismissOptions = useMemo(() => ({ triggerRef: areaTriggerRef }), []);
+  const officeAreas = useMemo(() => getOfficeAreas(t), [t]);
 
   useDismissibleLayer(isAreaMenuOpen, menuRef, onCloseAreaMenu, dismissOptions);
 
@@ -76,28 +80,28 @@ export function ViewportControlMenu({
   };
 
   return (
-    <div ref={menuRef} className="relative flex items-center gap-2">
+    <div ref={menuRef} className="relative flex flex-wrap items-center justify-end gap-2">
       {isAreaMenuOpen && (
         <section
           id={areaMenuId}
-          aria-label="Pilihan Fokus Area 3D"
+          aria-label={t.floating.viewport.areaMenuAriaLabel}
           className="absolute bottom-full right-0 z-20 mb-2 w-[min(16rem,calc(100vw-5.5rem))] rounded-xl border border-dark_teal-900 bg-mint_cream-900/95 p-3 shadow-lg backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/95"
         >
           <div className="mb-2 flex items-center justify-between gap-2 border-b border-dark_teal-900 pb-1.5 dark:border-dark_teal-400">
             <span className="text-xs font-semibold text-dark_teal-100 dark:text-mint_cream-500">
-              Fokus Area 3D
+              {t.floating.viewport.areaMenuTitle}
             </span>
             <button
               type="button"
               onClick={onCloseAreaMenu}
-              aria-label="Tutup daftar fokus area"
+              aria-label={t.floating.viewport.closeAreaMenuAriaLabel}
               className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
             >
               <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3 w-3" />
             </button>
           </div>
           <div className="flex flex-col gap-1">
-            {OFFICE_AREAS.map((option) => (
+            {officeAreas.map((option) => (
               <button
                 key={option.areaId}
                 type="button"
@@ -114,7 +118,7 @@ export function ViewportControlMenu({
 
       <div
         role="group"
-        aria-label="Kontrol navigasi visualisasi 3D"
+        aria-label={t.floating.viewport.controlsAriaLabel}
         className="flex items-center gap-1 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-1 shadow-sm backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90"
       >
         <button
@@ -123,8 +127,8 @@ export function ViewportControlMenu({
             onCloseAreaMenu();
             onResetView();
           }}
-          aria-label="Reset sudut pandang kamera 3D"
-          title="Reset Sudut Pandang"
+          aria-label={t.floating.viewport.resetViewAriaLabel}
+          title={t.floating.viewport.resetViewTitle}
           className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.resetCamera} className="h-4 w-4" />
@@ -133,8 +137,8 @@ export function ViewportControlMenu({
         <button
           type="button"
           onClick={onZoomIn}
-          aria-label="Perbesar tampilan kamera 3D"
-          title="Zoom In"
+          aria-label={t.floating.viewport.zoomInAriaLabel}
+          title={t.floating.viewport.zoomInTitle}
           className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.zoomIn} className="h-4 w-4" />
@@ -143,8 +147,8 @@ export function ViewportControlMenu({
         <button
           type="button"
           onClick={onZoomOut}
-          aria-label="Perkecil tampilan kamera 3D"
-          title="Zoom Out"
+          aria-label={t.floating.viewport.zoomOutAriaLabel}
+          title={t.floating.viewport.zoomOutTitle}
           className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.zoomOut} className="h-4 w-4" />
@@ -156,8 +160,8 @@ export function ViewportControlMenu({
           onClick={onToggleAreaMenu}
           aria-expanded={isAreaMenuOpen}
           aria-controls={areaMenuId}
-          aria-label="Pilih fokus area visualisasi 3D"
-          title="Fokus Area"
+          aria-label={t.floating.viewport.focusAreaAriaLabel}
+          title={t.floating.viewport.focusAreaTitle}
           className={`inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 ${
             isAreaMenuOpen
               ? "bg-dark_teal-500 text-mint_cream-900 dark:bg-strong_cyan-500 dark:text-dark_teal-100"
@@ -171,8 +175,12 @@ export function ViewportControlMenu({
           type="button"
           onClick={() => void handleToggleFullscreen()}
           aria-pressed={isFullscreen}
-          aria-label={isFullscreen ? "Keluar Layar Penuh" : "Layar Penuh"}
-          title={isFullscreen ? "Keluar Layar Penuh" : "Layar Penuh"}
+          aria-label={
+            isFullscreen ? t.floating.viewport.fullscreenExit : t.floating.viewport.fullscreenEnter
+          }
+          title={
+            isFullscreen ? t.floating.viewport.fullscreenExit : t.floating.viewport.fullscreenEnter
+          }
           className={`inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 ${
             isFullscreen
               ? "bg-dark_teal-500 text-mint_cream-900 dark:bg-strong_cyan-500 dark:text-dark_teal-100"
@@ -186,6 +194,7 @@ export function ViewportControlMenu({
         </button>
       </div>
 
+      <LocaleToggle compact />
       <ThemeToggle compact />
     </div>
   );

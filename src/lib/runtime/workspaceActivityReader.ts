@@ -3,7 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { mapWithConcurrency } from "./asyncHelpers";
-import { formatWibTimestamp, isRealPathInsideRoot, toIsoTimestamp } from "./format";
+import { isRealPathInsideRoot, toIsoTimestamp } from "./format";
 import { redactSensitiveText, toEpochMs, type WorkspaceToolEvent } from "./runtimeTranscriptHelpers";
 import { createTtlCache } from "./ttlCache";
 import type {
@@ -34,9 +34,7 @@ const WORKSPACE_SCAN_CONCURRENCY = 4;
 const MAX_FOLDER_SIGNATURES = 128;
 
 const FOLDER_CATEGORY_MAP: Record<WorkspaceFolderKind, WorkspaceActivityCategory> = {
-  wiki_memory: "wiki",
-  wiki_knowledge: "wiki",
-  wiki_glosarium: "wiki",
+  docs: "docs",
   trash: "trash",
   code: "folder",
   workspace: "folder",
@@ -172,20 +170,18 @@ function parseGitStatusOutput(rawStatus: string | null): {
 }
 
 /**
- * Memparsing keluaran satu baris git log terakhir menjadi hash, pesan tersensor, dan timestamp ISO/WIB.
+ * Memparsing keluaran satu baris git log terakhir menjadi hash, pesan tersensor, dan timestamp ISO.
  */
 function parseGitLastCommit(rawLog: string | null): {
   lastCommitHash: string | null;
   lastCommitMessage: string | null;
   lastCommitAt: string | null;
-  lastCommitAtWib: string | null;
 } {
   if (!rawLog) {
     return {
       lastCommitHash: null,
       lastCommitMessage: null,
       lastCommitAt: null,
-      lastCommitAtWib: null,
     };
   }
   const [rawHash, rawCommitAt, ...messageParts] = rawLog.trim().split("\x1f");
@@ -196,16 +192,20 @@ function parseGitLastCommit(rawLog: string | null): {
     lastCommitHash,
     lastCommitMessage: rawMessage ? redactSensitiveText(rawMessage).slice(0, MAX_SUMMARY_CHARS) : null,
     lastCommitAt,
-    lastCommitAtWib: lastCommitAt ? formatWibTimestamp(lastCommitAt) : null,
   };
 }
 
 /**
- * Membaca ringkasan status Git pada satu path repositori apabila file atau direktori .git tersedia serta menolak pelaporan bersih saat git status gagal.
+ * Membaca ringkasan status Git pada satu path repositori apabila file atau direktori .git valid berada di dalam repositori serta menolak pelaporan bersih saat git status gagal.
  */
 async function loadRepoGitSummary(repoPath: string): Promise<WorkspaceGitSummary> {
-  const hasGit = await stat(path.join(repoPath, ".git"))
-    .then(() => true)
+  const gitPath = path.join(repoPath, ".git");
+  if (!(await isRealPathInsideRoot(repoPath, gitPath))) {
+    return createEmptyWorkspaceGitSummary();
+  }
+
+  const hasGit = await stat(gitPath)
+    .then((info) => info.isDirectory() || info.isFile())
     .catch(() => false);
   if (!hasGit) return createEmptyWorkspaceGitSummary();
 
@@ -225,7 +225,6 @@ async function loadRepoGitSummary(repoPath: string): Promise<WorkspaceGitSummary
     lastCommitHash: commitInfo.lastCommitHash,
     lastCommitMessage: commitInfo.lastCommitMessage,
     lastCommitAt: commitInfo.lastCommitAt,
-    lastCommitAtWib: commitInfo.lastCommitAtWib,
   };
 }
 
@@ -296,7 +295,6 @@ function aggregateProjectGitSummary(
     lastCommitHash: latest.git.lastCommitHash ?? ownGit.lastCommitHash,
     lastCommitMessage: message,
     lastCommitAt: latest.git.lastCommitAt ?? ownGit.lastCommitAt,
-    lastCommitAtWib: latest.git.lastCommitAtWib ?? ownGit.lastCommitAtWib,
   };
 }
 
@@ -385,7 +383,6 @@ function collectMatchingFolderAgents(
           actorName: redactSensitiveText(actorName),
           summary: redactSensitiveText(rawActivity).slice(0, MAX_SUMMARY_CHARS),
           timestamp: timestampIso,
-          timestampWib: formatWibTimestamp(timestampIso),
         },
       });
     }
@@ -494,7 +491,6 @@ function evaluateFolderManualActivity(
       actorName: "Pengguna (Manual)",
       summary: manualSummary,
       timestamp: eventIso,
-      timestampWib: formatWibTimestamp(eventIso),
     });
   }
 
@@ -502,11 +498,11 @@ function evaluateFolderManualActivity(
 }
 
 /**
- * Membangun daftar aktivitas workspace terpadu dari Git, Wiki, Trash, folder, aktivitas manual, dan agent.
+ * Membangun daftar aktivitas workspace terpadu dari Git, dokumentasi, Trash, folder, aktivitas manual, dan agent.
  */
 function buildWorkspaceActivityEntries(
   folders: WorkspaceFolderItem[],
-  projectChildRepos: ProjectChildRepo[],
+  childReposByFolder: Map<string, ProjectChildRepo[]>,
   matchedByFolder: Map<string, MatchedFolderAgent>,
   agentEntries: WorkspaceActivityEntry[],
   nowIso: string,
@@ -542,7 +538,6 @@ function buildWorkspaceActivityEntries(
           `${prefix}Commit ${git.lastCommitHash} (${git.branch ?? "HEAD"}): ${git.lastCommitMessage ?? "(tanpa pesan)"}`,
         ).slice(0, MAX_SUMMARY_CHARS),
         timestamp: git.lastCommitAt,
-        timestampWib: git.lastCommitAtWib ?? formatWibTimestamp(git.lastCommitAt),
       });
     }
     if (git.isDirty && git.dirtyCount > 0) {
@@ -570,7 +565,6 @@ function buildWorkspaceActivityEntries(
           `${prefix}${git.dirtyCount} perubahan belum di-commit pada branch ${git.branch ?? "HEAD"}`,
         ).slice(0, MAX_SUMMARY_CHARS),
         timestamp: dirtyIso,
-        timestampWib: formatWibTimestamp(dirtyIso),
       });
     }
   };
@@ -578,12 +572,13 @@ function buildWorkspaceActivityEntries(
   for (const folder of folders) {
     const matchedAgent = matchedByFolder.get(folder.name);
     const folderIso = folder.updatedAt ?? folder.git.lastCommitAt ?? nowIso;
+    const childRepos = childReposByFolder.get(folder.name) ?? [];
 
-    if (folder.name === "project" && projectChildRepos.length > 0) {
-      for (const child of projectChildRepos) {
+    if (childRepos.length > 0) {
+      for (const child of childRepos) {
         registerGitEntries(
-          `project-${child.subName}`,
-          "project",
+          `${folder.name}-${child.subName}`,
+          folder.name,
           folder.kind,
           `[${child.subName}] `,
           child.git,
@@ -616,8 +611,8 @@ function buildWorkspaceActivityEntries(
       const summaryText =
         folder.kind === "trash"
           ? `Folder trash menyimpan ${folder.itemCount ?? 0} item`
-          : category === "wiki"
-            ? `Pembaruan ${folder.name} (${folder.itemCount ?? 0} item level atas)`
+          : category === "docs"
+            ? `Pembaruan dokumentasi ${folder.name} (${folder.itemCount ?? 0} item)`
             : `Pembaruan folder ${folder.name} (${folder.itemCount ?? 0} item)`;
 
       addEntry({
@@ -629,7 +624,6 @@ function buildWorkspaceActivityEntries(
         actorName: redactSensitiveText(actorName),
         summary: redactSensitiveText(summaryText).slice(0, MAX_SUMMARY_CHARS),
         timestamp: folder.updatedAt,
-        timestampWib: formatWibTimestamp(folder.updatedAt),
       });
     }
   }
@@ -673,32 +667,40 @@ export async function readWorkspaceActivities(
     nowMs,
   );
 
-  let projectChildRepos: ProjectChildRepo[] = [];
+  const childReposByFolder = new Map<string, ProjectChildRepo[]>();
 
   const enrichedFolders = await mapWithConcurrency(
     folderResult.folders,
     WORKSPACE_SCAN_CONCURRENCY,
     async (folder): Promise<WorkspaceFolderItem> => {
-      const skipFsScan = folder.name === "storage";
       const folderPath = path.join(workspacePath, folder.name);
 
       let gitSummary = createEmptyWorkspaceGitSummary();
-      if (!skipFsScan && (await isRealPathInsideRoot(workspacePath, folderPath))) {
-        if (folder.name === "project") {
-          const [ownGit, childRepos] = await Promise.all([
-            cachedReadRepoGitSummary(folderPath),
-            cachedReadProjectChildRepos(folderPath),
-          ]);
-          projectChildRepos = childRepos;
-          gitSummary = aggregateProjectGitSummary(ownGit, childRepos);
+      let hasChildGitRepo = false;
+      if (folder.kind !== "trash" && (await isRealPathInsideRoot(workspacePath, folderPath))) {
+        const ownGit = await cachedReadRepoGitSummary(folderPath);
+        if (ownGit.isRepo) {
+          gitSummary = ownGit;
         } else {
-          gitSummary = await cachedReadRepoGitSummary(folderPath);
+          const childRepos = await cachedReadProjectChildRepos(folderPath);
+          if (childRepos.length > 0) {
+            hasChildGitRepo = true;
+            childReposByFolder.set(folder.name, childRepos);
+            gitSummary = aggregateProjectGitSummary(ownGit, childRepos);
+          }
         }
       }
 
-      const matchedAgent = matchedByFolder.get(folder.name);
+      const resolvedKind = resolveWorkspaceFolderKind(folder.name, {
+        hasDirectGit: folder.kind === "code" || gitSummary.isRepo,
+        hasChildGitRepo,
+      });
+      const resolvedFolder: WorkspaceFolderItem =
+        resolvedKind === folder.kind ? folder : { ...folder, kind: resolvedKind };
+
+      const matchedAgent = matchedByFolder.get(resolvedFolder.name);
       const { manualActivityActive, manualSummary } = evaluateFolderManualActivity(
-        folder,
+        resolvedFolder,
         gitSummary,
         matchedAgent,
         nowMs,
@@ -719,7 +721,7 @@ export async function readWorkspaceActivities(
           : fallbackGitSummary;
 
       return {
-        ...folder,
+        ...resolvedFolder,
         git: gitSummary,
         manualActivityActive,
         lastActivitySource,
@@ -732,7 +734,7 @@ export async function readWorkspaceActivities(
 
   const entries = buildWorkspaceActivityEntries(
     enrichedFolders,
-    projectChildRepos,
+    childReposByFolder,
     matchedByFolder,
     agentEntries,
     nowIso,
@@ -745,7 +747,7 @@ export async function readWorkspaceActivities(
       entries,
       note:
         entries.length > 0
-          ? `Menampilkan ${entries.length} aktivitas folder kerja, Git, Wiki, dan Trash terbaru.`
+          ? `Menampilkan ${entries.length} aktivitas folder kerja, Git, dokumentasi, dan Trash terbaru.`
           : "Belum ada aktivitas folder kerja atau repositori Git yang tercatat.",
     },
   };

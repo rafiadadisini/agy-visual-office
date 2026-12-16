@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n";
 import { AREA_BOUNDS, FLOOR_SURFACE_Y } from "@/lib/three/area";
 import { createPongScreen } from "@/lib/three/pongScreen";
 import {
@@ -81,6 +82,7 @@ export interface PropertiSystem {
   ) => void;
   updateServerRackPulse: (elapsedSeconds: number) => void;
   updateLoungeGameScreen: (isPlaying: boolean, elapsedSeconds: number) => void;
+  setLocale: (locale: Locale) => void;
   getObstacleBounds: () => readonly ObstacleRect[];
   dispose: () => void;
 }
@@ -88,7 +90,8 @@ export interface PropertiSystem {
 /**
  * Membangun modul Properti kantor 3D termasuk workstation hirarki dinamis, lounge furniture, dan rak server dinamis.
  */
-export function createPropertiSystem(): PropertiSystem {
+export function createPropertiSystem(initialLocale: Locale = DEFAULT_LOCALE): PropertiSystem {
+  let currentLocale: Locale = initialLocale;
   const group = new THREE.Group();
   group.name = "Properti";
 
@@ -116,6 +119,7 @@ export function createPropertiSystem(): PropertiSystem {
   const alertAgentIds = new Set<string>();
   const serverRackGlowMap = new Map<string, ServerRackGlowEntry[]>();
   const serverRackSlotMap = new Map<string, SceneSlot>();
+  const rackLabelUpdaters: Array<(locale: Locale) => void> = [];
   const activeTargetFolders = new Set<string>();
   const manualTargetFolders = new Set<string>();
   const dirtyTargetFolders = new Set<string>();
@@ -362,6 +366,7 @@ export function createPropertiSystem(): PropertiSystem {
     clearGroup(serverRacksGroup);
     serverRackGlowMap.clear();
     serverRackSlotMap.clear();
+    rackLabelUpdaters.length = 0;
     pulsingFolderKeys.clear();
     serverRackObstacles = [];
     hasDirtyRackPulse = false;
@@ -396,7 +401,8 @@ export function createPropertiSystem(): PropertiSystem {
       const x = bounds.minX + 1.2 + xRatio * usableWidth;
       const z = bounds.minZ + 1.6 + zRatio * usableDepth;
 
-      const built = createServerRack(folder, x, z);
+      const built = createServerRack(folder, x, z, currentLocale);
+      rackLabelUpdaters.push(built.updateLabelLocale);
       const clampedScale = rackScale < 0.98 ? Math.max(0.45, rackScale) : 1;
       if (rackScale < 0.98) {
         built.rack.scale.set(clampedScale, 1, clampedScale);
@@ -508,6 +514,19 @@ export function createPropertiSystem(): PropertiSystem {
   };
 
   /**
+   * Memperbarui bahasa papan label rak server secara in-place tanpa membangun ulang unit rak.
+   */
+  const setLocale = (locale: Locale): void => {
+    if (currentLocale === locale) {
+      return;
+    }
+    currentLocale = locale;
+    for (const updateLabel of rackLabelUpdaters) {
+      updateLabel(locale);
+    }
+  };
+
+  /**
    * Mengembalikan daftar batas halangan furnitur meja kerja dan rak server terkini.
    */
   const getObstacleBounds = (): readonly ObstacleRect[] => [
@@ -530,6 +549,7 @@ export function createPropertiSystem(): PropertiSystem {
     alertAgentIds.clear();
     serverRackGlowMap.clear();
     serverRackSlotMap.clear();
+    rackLabelUpdaters.length = 0;
     activeTargetFolders.clear();
     manualTargetFolders.clear();
     dirtyTargetFolders.clear();
@@ -554,6 +574,7 @@ export function createPropertiSystem(): PropertiSystem {
     syncActiveServerFolders,
     updateServerRackPulse,
     updateLoungeGameScreen,
+    setLocale,
     getObstacleBounds,
     dispose,
   };

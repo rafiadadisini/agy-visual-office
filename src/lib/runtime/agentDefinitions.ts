@@ -1,14 +1,15 @@
 import { statSync, watch, type FSWatcher } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { directoryExists, getWorkspaceMountPath } from "./format";
+import { directoryExists, getWorkspaceMountPath, isRealPathInsideRoot } from "./format";
 import { getRuntimeConfig } from "./runtimeConfig";
+import type { RuntimeObservation } from "./runtimeReaders";
 import { redactSensitiveText } from "./runtimeTranscriptHelpers";
 import { createTtlCache } from "./ttlCache";
 import type { AgentHierarchyTier } from "./types";
 
 /**
- * Mendefinisikan metadata statis agent yang dibaca langsung dari file agent.md pada workspace.
+ * Mendefinisikan metadata statis agent yang dibaca langsung dari file agent.md pada workspace atau observasi runtime.
  */
 export interface AgentDefinition {
   id: string;
@@ -16,6 +17,14 @@ export interface AgentDefinition {
   nickname: string | null;
   role: string;
   tier: AgentHierarchyTier;
+}
+
+/**
+ * Mendefinisikan hasil pembacaan definisi agent beserta penanda apakah direktori .agents/agents tersedia dan terisi.
+ */
+export interface AgentDefinitionsResult {
+  hasDirectoryDefinitions: boolean;
+  definitions: AgentDefinition[];
 }
 
 /**
@@ -132,12 +141,20 @@ function resolveCoordinatorRole(agentsContent: string | null, identityContent: s
 }
 
 /**
+ * Membaca file teks di dalam workspace setelah memvalidasi bahwa realpath target berada di dalam batas root workspace.
+ */
+async function readWorkspaceFileSafely(workspacePath: string, targetPath: string): Promise<string | null> {
+  if (!(await isRealPathInsideRoot(workspacePath, targetPath))) return null;
+  return readFile(targetPath, "utf8").catch(() => null);
+}
+
+/**
  * Membaca definisi coordinator-agent secara faktual dari IDENTITY.md dan AGENTS.md pada root workspace.
  */
 async function readCoordinatorDefinition(workspacePath: string): Promise<AgentDefinition | null> {
   const [identityContent, agentsContent] = await Promise.all([
-    readFile(path.join(workspacePath, "IDENTITY.md"), "utf8").catch(() => null),
-    readFile(path.join(workspacePath, "AGENTS.md"), "utf8").catch(() => null),
+    readWorkspaceFileSafely(workspacePath, path.join(workspacePath, "IDENTITY.md")),
+    readWorkspaceFileSafely(workspacePath, path.join(workspacePath, "AGENTS.md")),
   ]);
 
   if (!identityContent && !agentsContent) return null;
@@ -157,12 +174,13 @@ async function readCoordinatorDefinition(workspacePath: string): Promise<AgentDe
 /**
  * Membaca seluruh definisi agent resmi langsung dari direktori .agents/agents/ serta IDENTITY.md pada workspace.
  */
-async function loadAgentDefinitions(workspacePath: string): Promise<AgentDefinition[]> {
+async function loadAgentDefinitions(workspacePath: string): Promise<AgentDefinitionsResult> {
   const agentsDir = path.join(workspacePath, ".agents", "agents");
   const coordinatorPromise = readCoordinatorDefinition(workspacePath);
   const definitions: AgentDefinition[] = [];
+  let hasDirectoryDefinitions = false;
 
-  if (await directoryExists(agentsDir)) {
+  if ((await isRealPathInsideRoot(workspacePath, agentsDir)) && (await directoryExists(agentsDir))) {
     try {
       const entries = await readdir(agentsDir, { withFileTypes: true });
       const agentIds = entries
@@ -173,25 +191,23 @@ async function loadAgentDefinitions(workspacePath: string): Promise<AgentDefinit
       const loaded = await Promise.all(
         agentIds.map(async (id): Promise<AgentDefinition | null> => {
           const filePath = path.join(agentsDir, id, "agent.md");
-          try {
-            const content = await readFile(filePath, "utf8");
-            const name = redactSensitiveText(parseFrontmatterField(content, "name") || id);
-            const description = redactSensitiveText(
-              parseFrontmatterField(content, "description") || "Agen spesialis workspace",
-            );
-            const rawNickname = parseNickname(content);
-            const nickname = rawNickname ? redactSensitiveText(rawNickname) : null;
-            const tier = resolveAgentTier(id, content);
-            return { id, name, nickname, role: description, tier };
-          } catch {
-            return null;
-          }
+          const content = await readWorkspaceFileSafely(workspacePath, filePath);
+          if (content === null) return null;
+          const name = redactSensitiveText(parseFrontmatterField(content, "name") || id);
+          const description = redactSensitiveText(
+            parseFrontmatterField(content, "description") || "Agen spesialis workspace",
+          );
+          const rawNickname = parseNickname(content);
+          const nickname = rawNickname ? redactSensitiveText(rawNickname) : null;
+          const tier = resolveAgentTier(id, content);
+          return { id, name, nickname, role: description, tier };
         }),
       );
 
       for (const item of loaded) {
         if (item) definitions.push(item);
       }
+      hasDirectoryDefinitions = definitions.length > 0;
     } catch {
       // Tetap lanjutkan agar definisi coordinator-agent tetap dapat dimuat apabila tersedia.
     }
@@ -203,7 +219,104 @@ async function loadAgentDefinitions(workspacePath: string): Promise<AgentDefinit
     if (coordinator) definitions.push(coordinator);
   }
 
-  return definitions.sort(
+  definitions.sort(
+    (a, b) => TIER_PRIORITY[a.tier] - TIER_PRIORITY[b.tier] || a.id.localeCompare(b.id),
+  );
+
+  return { hasDirectoryDefinitions, definitions };
+}
+
+/**
+ * Mengubah pengenal slug agent observasi menjadi label nama yang rapi untuk tampilan workspace generik.
+ */
+function formatObservedAgentName(agentId: string): string {
+  if (agentId === "coordinator-agent") return "Main Agent";
+  const parts = agentId.split(/[-_]+/).filter(Boolean);
+  if (parts.length === 0) return agentId;
+  return parts.map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
+/**
+ * Membentuk daftar AgentDefinition secara faktual dari observasi runtime ketika direktori .agents/agents tidak ditemukan atau kosong.
+ */
+export function buildObservedAgentDefinitions(
+  observation: RuntimeObservation,
+  existingDefinitions: readonly AgentDefinition[] = [],
+): AgentDefinition[] {
+  const byId = new Map<string, AgentDefinition>();
+
+  for (const existing of existingDefinitions) {
+    byId.set(existing.id, existing);
+  }
+
+  for (const [agentId, activity] of observation.agentActivities.entries()) {
+    if (byId.has(agentId)) continue;
+    if (agentId === "coordinator-agent") {
+      byId.set(agentId, {
+        id: agentId,
+        name: "Main Agent",
+        nickname: null,
+        role: "Primary Antigravity workspace agent",
+        tier: "utama",
+      });
+      continue;
+    }
+
+    const rawRole = activity.discoveredRole?.trim() || "Observed Antigravity runtime agent";
+    const role = redactSensitiveText(rawRole);
+    byId.set(agentId, {
+      id: agentId,
+      name: formatObservedAgentName(agentId),
+      nickname: null,
+      role,
+      tier: resolveAgentTier(agentId, role),
+    });
+  }
+
+  for (const subagent of observation.ephemeralSubagents) {
+    const agentId = subagent.agentType.trim();
+    if (!agentId) continue;
+    const rawRole = subagent.role?.trim() || "Observed Antigravity subagent";
+    const role = redactSensitiveText(rawRole);
+    const existing = byId.get(agentId);
+    if (existing) {
+      if (existing.role === "Observed Antigravity runtime agent" && subagent.role?.trim()) {
+        byId.set(agentId, { ...existing, role, tier: resolveAgentTier(agentId, role) });
+      }
+      continue;
+    }
+    byId.set(agentId, {
+      id: agentId,
+      name: formatObservedAgentName(agentId),
+      nickname: null,
+      role,
+      tier: resolveAgentTier(agentId, role),
+    });
+  }
+
+  for (const node of observation.delegationTree) {
+    const agentId = node.agentId.trim();
+    if (!agentId || agentId === "subagent" || byId.has(agentId)) continue;
+    if (agentId === "coordinator-agent") {
+      byId.set(agentId, {
+        id: agentId,
+        name: "Main Agent",
+        nickname: null,
+        role: "Primary Antigravity workspace agent",
+        tier: "utama",
+      });
+      continue;
+    }
+    byId.set(agentId, {
+      id: agentId,
+      name: formatObservedAgentName(agentId),
+      nickname: null,
+      role: "Observed Antigravity session agent",
+      tier: resolveAgentTier(agentId, ""),
+    });
+  }
+
+  return Array.from(byId.values()).sort(
     (a, b) => TIER_PRIORITY[a.tier] - TIER_PRIORITY[b.tier] || a.id.localeCompare(b.id),
   );
 }
@@ -225,10 +338,20 @@ interface SharedAgentWatcher {
 const sharedAgentWatchers = new Map<string, SharedAgentWatcher>();
 
 /**
+ * Mengambil daftar definisi agent resmi beserta metadata direktori .agents/agents dengan TTL cache.
+ */
+export async function readAgentDefinitionsWithMeta(
+  workspacePath: string,
+): Promise<AgentDefinitionsResult> {
+  return cachedReadAgentDefinitions(workspacePath);
+}
+
+/**
  * Mengambil daftar definisi agent resmi dengan TTL cache dan in-flight coalescing untuk efisiensi pembacaan disk.
  */
 export async function readAgentDefinitions(workspacePath: string): Promise<AgentDefinition[]> {
-  return cachedReadAgentDefinitions(workspacePath);
+  const result = await cachedReadAgentDefinitions(workspacePath);
+  return result.definitions;
 }
 
 /**

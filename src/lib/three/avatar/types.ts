@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Locale } from "@/lib/i18n";
 import type {
   BlueprintAgentRoute,
   DeskMouseMotionState,
@@ -128,6 +129,7 @@ export interface AvatarSystem {
   ) => void;
   setPendingFeedback: (active: boolean) => void;
   setBlueprintMode: (enabled: boolean) => void;
+  setLocale: (locale: Locale) => void;
   updateAvatars: (elapsedSeconds: number) => void;
   getAvatarPosition: (agentId: string, target?: THREE.Vector3) => THREE.Vector3 | null;
   getAgentRoutes: () => readonly BlueprintAgentRoute[];

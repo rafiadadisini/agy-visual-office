@@ -1,7 +1,9 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, formatTemplate, getDictionary, type Locale } from "@/lib/i18n";
 import type { WorkflowStageId } from "@/lib/runtime/types";
 import { AREA_BOUNDS } from "@/lib/three/area";
 import { FLOOR_SURFACE_Y } from "@/lib/three/properti";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import {
   getSharedBoxGeometry,
   getSharedConeGeometry,
@@ -51,15 +53,60 @@ function getSharedLoungeTvScreenMaterial(): THREE.MeshStandardMaterial {
   return sharedLoungeTvScreenMaterial;
 }
 
-const WORKFLOW_WALLBOARD_STAGES: readonly { id: WorkflowStageId; label: string }[] = [
-  { id: "prompt", label: "1.Prompt" },
-  { id: "delegation", label: "2.Delegasi" },
-  { id: "orchestration", label: "3.Orkestrasi" },
-  { id: "execution", label: "4.Eksekusi" },
-  { id: "reporting", label: "5.Audit" },
-  { id: "delivery", label: "6.Hasil" },
-  { id: "memory", label: "7.Memory" },
+interface WallboardPhaseStyle {
+  bg: string;
+  border: string;
+  dot: string;
+  text: string;
+}
+
+const WORKFLOW_WALLBOARD_STAGE_IDS: readonly WorkflowStageId[] = [
+  "idle",
+  "active",
+  "delegating",
+  "waiting_input",
+  "error",
 ];
+
+const WORKFLOW_STAGE_ACTIVE_STYLES: Record<WorkflowStageId, WallboardPhaseStyle> = {
+  idle: {
+    bg: "rgba(148, 163, 184, 0.24)",
+    border: "#94a3b8",
+    dot: "#cbd5e1",
+    text: "#f8fafc",
+  },
+  active: {
+    bg: "rgba(34, 197, 94, 0.28)",
+    border: "#4ade80",
+    dot: "#4ade80",
+    text: "#f0fdf4",
+  },
+  delegating: {
+    bg: "rgba(14, 165, 233, 0.34)",
+    border: "#38bdf8",
+    dot: "#38bdf8",
+    text: "#f8fafc",
+  },
+  waiting_input: {
+    bg: "rgba(245, 158, 11, 0.30)",
+    border: "#fbbf24",
+    dot: "#fbbf24",
+    text: "#fef3c7",
+  },
+  error: {
+    bg: "rgba(239, 68, 68, 0.32)",
+    border: "#f87171",
+    dot: "#f87171",
+    text: "#fef2f2",
+  },
+};
+
+const WORKFLOW_STAGE_MUTED_STYLE: WallboardPhaseStyle = {
+  bg: "rgba(30, 41, 59, 0.75)",
+  border: "rgba(71, 85, 105, 0.55)",
+  dot: "#64748b",
+  text: "#94a3b8",
+};
 
 /**
  * Mendefinisikan kontroler modul Dekorasi kantor 3D termasuk pembaruan live wallboard LED working area.
@@ -67,6 +114,7 @@ const WORKFLOW_WALLBOARD_STAGES: readonly { id: WorkflowStageId; label: string }
 export interface DekorasiSystem {
   group: THREE.Group;
   updateWallboard: (data: OfficeWallboardData) => void;
+  setLocale: (locale: Locale) => void;
   dispose: () => void;
 }
 
@@ -79,26 +127,34 @@ function isChecklistItemInProgress(status: string): boolean {
 }
 
 /**
- * Menentukan warna badge koneksi pada header wallboard berdasarkan status runtime aktual.
+ * Menentukan warna badge koneksi pada header wallboard berdasarkan status runtime aktual dan kamus bahasa aktif.
  */
-function resolveConnectionBadgeColor(status: string): { bg: string; text: string; label: string } {
+function resolveConnectionBadgeColor(
+  status: string,
+  badges: {
+    connected: string;
+    partial: string;
+    empty: string;
+    disconnected: string;
+  },
+): { bg: string; text: string; label: string } {
   const normalized = status.trim().toLowerCase();
   if (normalized === "connected") {
-    return { bg: "rgba(34, 197, 94, 0.22)", text: "#4ade80", label: "CONNECTED" };
+    return { bg: "rgba(34, 197, 94, 0.22)", text: "#4ade80", label: badges.connected };
   }
   if (normalized === "partial") {
-    return { bg: "rgba(245, 158, 11, 0.22)", text: "#fbbf24", label: "PARTIAL" };
+    return { bg: "rgba(245, 158, 11, 0.22)", text: "#fbbf24", label: badges.partial };
   }
   if (normalized === "empty") {
-    return { bg: "rgba(148, 163, 184, 0.22)", text: "#cbd5e1", label: "EMPTY" };
+    return { bg: "rgba(148, 163, 184, 0.22)", text: "#cbd5e1", label: badges.empty };
   }
-  return { bg: "rgba(239, 68, 68, 0.25)", text: "#f87171", label: "DISCONNECTED" };
+  return { bg: "rgba(239, 68, 68, 0.25)", text: "#f87171", label: badges.disconnected };
 }
 
 /**
- * Membentuk tanda tangan konten wallboard untuk mencegah render ulang CanvasTexture tanpa perubahan data.
+ * Membentuk tanda tangan konten wallboard termasuk locale untuk mencegah render ulang CanvasTexture tanpa perubahan.
  */
-function buildWallboardSignature(data: OfficeWallboardData): string {
+function buildWallboardSignature(data: OfficeWallboardData, locale: Locale): string {
   const inProgressItems = (data.activeChecklist?.items ?? []).filter((item) =>
     isChecklistItemInProgress(item.status),
   );
@@ -116,11 +172,12 @@ function buildWallboardSignature(data: OfficeWallboardData): string {
     : "none";
   const manualKey = (data.manualActivityFolders ?? []).join(",");
   return [
+    locale,
     data.activeTaskTitle ?? "",
     data.activeAgents,
     data.totalAgents,
     data.connectionStatus,
-    data.generatedAtWib,
+    data.generatedAtLabel,
     data.pendingFeedbackActive ? "1" : "0",
     worksKey,
     checklistKey,
@@ -133,12 +190,13 @@ const WALLBOARD_CANVAS_WIDTH = 1024;
 const WALLBOARD_CANVAS_HEIGHT = 412;
 
 /**
- * Menggambar indikator strip 7 tahap siklus pekerjaan dan penyimpanan memory secara horizontal pada wallboard LED.
+ * Menggambar indikator strip 5 fase aktivitas runtime secara horizontal pada wallboard LED.
  */
 function renderWorkflowCycleStrip(
   ctx: CanvasRenderingContext2D,
   width: number,
   data: OfficeWallboardData,
+  stageLabels: Record<WorkflowStageId, string>,
 ): void {
   ctx.fillStyle = "#101b30";
   ctx.beginPath();
@@ -147,49 +205,21 @@ function renderWorkflowCycleStrip(
 
   const innerStartX = 44;
   const innerWidth = width - 88;
-  const gap = 8;
-  const stageCount = WORKFLOW_WALLBOARD_STAGES.length;
+  const gap = 10;
+  const stageCount = WORKFLOW_WALLBOARD_STAGE_IDS.length;
   const pillW = (innerWidth - gap * (stageCount - 1)) / stageCount;
   const pillY = 172;
   const pillH = 28;
-  const cycle = data.workflowCycle;
-  const cycleActive = Boolean(cycle?.active);
+  const currentStage = data.workflowCycle?.currentStage ?? null;
 
-  WORKFLOW_WALLBOARD_STAGES.forEach((stage, index) => {
+  WORKFLOW_WALLBOARD_STAGE_IDS.forEach((stageId, index) => {
     const pillX = innerStartX + index * (pillW + gap);
-    const isActive = cycleActive && cycle?.currentStage === stage.id;
-    const isCompleted =
-      cycleActive &&
-      !isActive &&
-      (Boolean(cycle?.completedStages.includes(stage.id)) || (cycle?.stageNumber ?? 0) > index + 1);
-
-    const style = isActive
-      ? {
-          bg: "rgba(14, 165, 233, 0.34)",
-          border: "#38bdf8",
-          dot: "#38bdf8",
-          text: "#f8fafc",
-          lineWidth: 2,
-        }
-      : isCompleted
-        ? {
-            bg: "rgba(34, 197, 94, 0.20)",
-            border: "rgba(74, 222, 128, 0.72)",
-            dot: "#4ade80",
-            text: "#bbf7d0",
-            lineWidth: 1.5,
-          }
-        : {
-            bg: "rgba(30, 41, 59, 0.75)",
-            border: "rgba(71, 85, 105, 0.55)",
-            dot: "#64748b",
-            text: "#94a3b8",
-            lineWidth: 1.2,
-          };
+    const isActive = currentStage === stageId;
+    const style = isActive ? WORKFLOW_STAGE_ACTIVE_STYLES[stageId] : WORKFLOW_STAGE_MUTED_STYLE;
 
     ctx.fillStyle = style.bg;
     ctx.strokeStyle = style.border;
-    ctx.lineWidth = style.lineWidth;
+    ctx.lineWidth = isActive ? 2 : 1.2;
     ctx.beginPath();
     ctx.roundRect(pillX, pillY, pillW, pillH, 7);
     ctx.fill();
@@ -197,20 +227,24 @@ function renderWorkflowCycleStrip(
 
     ctx.fillStyle = style.dot;
     ctx.beginPath();
-    ctx.arc(pillX + 12, pillY + pillH / 2, 4, 0, Math.PI * 2);
+    ctx.arc(pillX + 14, pillY + pillH / 2, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = style.text;
     ctx.textAlign = "left";
     ctx.font = "700 13px system-ui, -apple-system, sans-serif";
-    ctx.fillText(stage.label, pillX + 21, pillY + pillH / 2, pillW - 26);
+    ctx.fillText(stageLabels[stageId], pillX + 25, pillY + pillH / 2, pillW - 32);
   });
 }
 
 /**
- * Menggambar ulang konten wallboard real-time ke canvas LED di dinding utara working area.
+ * Menggambar ulang konten wallboard real-time ke canvas LED di dinding utara working area sesuai bahasa aktif.
  */
-function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardData): void {
+function renderWallboardCanvas(
+  canvas: HTMLCanvasElement,
+  data: OfficeWallboardData,
+  locale: Locale,
+): void {
   const width = WALLBOARD_CANVAS_WIDTH;
   const height = WALLBOARD_CANVAS_HEIGHT;
   if (canvas.width !== width) {
@@ -220,6 +254,7 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     canvas.height = height;
   }
   const ctx = canvas.getContext("2d");
+  const wallboardDict = getDictionary(locale).scene3d.wallboard;
 
   if (ctx) {
     // Menggambar latar belakang gelap kontras tinggi dengan bingkai aksen status
@@ -230,7 +265,7 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     ctx.lineWidth = 6;
     ctx.strokeRect(10, 10, width - 20, height - 20);
 
-    // Menggambar baris header berisi judul wallboard, status koneksi, dan waktu WIB
+    // Menggambar baris header berisi judul wallboard, status koneksi, dan stempel waktu lokal
     ctx.fillStyle = "#111c33";
     ctx.fillRect(14, 14, width - 28, 68);
 
@@ -238,9 +273,12 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     ctx.textAlign = "left";
     ctx.fillStyle = "#38bdf8";
     ctx.font = "700 26px system-ui, -apple-system, sans-serif";
-    ctx.fillText("PEKERJAAN SEDANG BERJALAN", 34, 49);
+    ctx.fillText(wallboardDict.title, 34, 49, 404);
 
-    const connBadge = resolveConnectionBadgeColor(data.connectionStatus);
+    const connBadge = resolveConnectionBadgeColor(
+      data.connectionStatus,
+      wallboardDict.connectionBadges,
+    );
     ctx.fillStyle = connBadge.bg;
     ctx.beginPath();
     ctx.roundRect(450, 28, 178, 40, 10);
@@ -248,12 +286,16 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     ctx.fillStyle = connBadge.text;
     ctx.textAlign = "center";
     ctx.font = "700 20px system-ui, -apple-system, sans-serif";
-    ctx.fillText(connBadge.label, 539, 49);
+    ctx.fillText(connBadge.label, 539, 49, 158);
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "600 21px system-ui, -apple-system, sans-serif";
-    ctx.fillText(truncateLabelText(data.generatedAtWib || "Menunggu WIB", 26), width - 34, 49);
+    ctx.fillText(
+      truncateLabelText(data.generatedAtLabel || wallboardDict.waitingTime, 26),
+      width - 34,
+      49,
+    );
 
     const activeWorks = data.activeWorks ?? [];
     const inProgressChecklist = (data.activeChecklist?.items ?? []).filter((item) =>
@@ -265,11 +307,14 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     ctx.textAlign = "left";
     ctx.fillStyle = "#94a3b8";
     ctx.font = "600 16px system-ui, -apple-system, sans-serif";
-    ctx.fillText("PEKERJAAN AKTIF SAAT INI", 34, 103);
+    ctx.fillText(wallboardDict.currentWorkHeading, 34, 103);
 
     const manualFolders = (data.manualActivityFolders ?? []).filter((name) => name.trim().length > 0);
     if (manualFolders.length > 0) {
-      const manualLabel = truncateLabelText(`Edit Manual: ${manualFolders.join(", ")}`, 36);
+      const manualText = formatTemplate(wallboardDict.manualEditTemplate, {
+        folders: manualFolders.join(", "),
+      });
+      const manualLabel = truncateLabelText(manualText, 36);
       ctx.font = "700 15px system-ui, -apple-system, sans-serif";
       const badgeWidth = Math.min(460, Math.max(170, Math.ceil(ctx.measureText(manualLabel).width) + 28));
       const badgeX = 732 - badgeWidth;
@@ -291,10 +336,13 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     ctx.fillStyle = hasOngoingWork ? "#f8fafc" : "#94a3b8";
     ctx.font = "700 24px system-ui, -apple-system, sans-serif";
     const taskLabel = !hasOngoingWork
-      ? "Tidak ada pekerjaan yang sedang dikerjakan"
+      ? wallboardDict.noActiveWork
       : activeWorks.length > 1
         ? truncateLabelText(
-            `${activeWorks.length} Pekerjaan Aktif: ${activeWorks.map((w) => w.agentName).join(", ")}`,
+            formatTemplate(wallboardDict.multipleActiveWorksTemplate, {
+              count: activeWorks.length,
+              agents: activeWorks.map((w) => w.agentName).join(", "),
+            }),
             56,
           )
         : activeWorks.length === 1
@@ -303,7 +351,9 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
               46,
             )
           : truncateLabelText(
-              inProgressChecklist[0]?.title ?? data.activeTaskTitle ?? "Pekerjaan aktif",
+              inProgressChecklist[0]?.title ??
+                data.activeTaskTitle ??
+                wallboardDict.activeWorkFallback,
               46,
             );
     ctx.fillText(taskLabel, 34, 138, 692);
@@ -320,13 +370,13 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
     ctx.textAlign = "center";
     ctx.fillStyle = "#94a3b8";
     ctx.font = "600 15px system-ui, -apple-system, sans-serif";
-    ctx.fillText("AGENT BEKERJA", 869, 109);
+    ctx.fillText(wallboardDict.workingAgentsLabel, 869, 109, 220);
     ctx.fillStyle = data.activeAgents > 0 ? "#4ade80" : "#94a3b8";
     ctx.font = "700 26px system-ui, -apple-system, sans-serif";
     ctx.fillText(`${data.activeAgents} / ${data.totalAgents}`, 869, 138);
 
-    // Menggambar baris indikator live Siklus Pekerjaan 7-Tahap dan Memory
-    renderWorkflowCycleStrip(ctx, width, data);
+    // Menggambar baris indikator 5 fase aktivitas runtime
+    renderWorkflowCycleStrip(ctx, width, data, wallboardDict.workflowStages);
 
     // Menggambar panel daftar pekerjaan yang sedang dikerjakan saat ini dalam tata letak multi-kolom
     ctx.fillStyle = "#101b30";
@@ -340,7 +390,7 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
         isAgent: true,
       })),
       ...inProgressChecklist.map((item) => ({
-        label: `Langkah berjalan: ${item.title}`,
+        label: formatTemplate(wallboardDict.activeStepTemplate, { title: item.title }),
         isAgent: false,
       })),
     ];
@@ -350,7 +400,7 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
       ctx.fillStyle = "#38bdf8";
       ctx.font = "700 18px system-ui, -apple-system, sans-serif";
       ctx.fillText(
-        `AKTIVITAS BERJALAN (${combinedRows.length})`,
+        formatTemplate(wallboardDict.runningActivitiesTemplate, { count: combinedRows.length }),
         54,
         240,
         680,
@@ -399,7 +449,7 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
       ctx.textAlign = "center";
       ctx.fillStyle = "#94a3b8";
       ctx.font = "600 23px system-ui, -apple-system, sans-serif";
-      ctx.fillText("Semua agent sedang beristirahat / belum ada tugas berjalan", width / 2, 303);
+      ctx.fillText(wallboardDict.allAgentsIdle, width / 2, 303, width - 108);
     }
   }
 }
@@ -408,8 +458,7 @@ function renderWallboardCanvas(canvas: HTMLCanvasElement, data: OfficeWallboardD
  * Membangun satu tanaman pot dalam ruangan prosedural untuk estetika interior kantor.
  */
 function createIndoorPlant(x: number, z: number): THREE.Group {
-  const plant = new THREE.Group();
-  plant.name = "Tanaman Pot Indoor";
+  const plant = tagBlueprintObject(new THREE.Group(), { key: "indoorPlant" });
   plant.position.set(x, FLOOR_SURFACE_Y, z);
 
   const pot = new THREE.Mesh(
@@ -441,8 +490,7 @@ function createIndoorPlant(x: number, z: number): THREE.Group {
  * Membangun satu pohon prosedural untuk memperkaya lingkungan outdoor area.
  */
 function createOutdoorTree(x: number, z: number, scale = 1): THREE.Group {
-  const tree = new THREE.Group();
-  tree.name = "Pohon Outdoor";
+  const tree = tagBlueprintObject(new THREE.Group(), { key: "outdoorTree" });
   tree.position.set(x, 0, z);
   tree.scale.setScalar(scale);
 
@@ -477,11 +525,13 @@ function createOutdoorTree(x: number, z: number, scale = 1): THREE.Group {
  * Membangun satu semak rendah prosedural di sekitar halaman outdoor area.
  */
 function createBush(x: number, z: number): THREE.Mesh {
-  const bush = new THREE.Mesh(
-    getSharedDodecahedronGeometry(0.65, 1),
-    getSharedStandardMaterial({ color: 0x4a8247, roughness: 0.9 }),
+  const bush = tagBlueprintObject(
+    new THREE.Mesh(
+      getSharedDodecahedronGeometry(0.65, 1),
+      getSharedStandardMaterial({ color: 0x4a8247, roughness: 0.9 }),
+    ),
+    { key: "decorativeBush" },
   );
-  bush.name = "Semak Hias";
   bush.position.set(x, 0.36, z);
   bush.scale.set(1.25, 0.72, 1.1);
   bush.castShadow = true;
@@ -493,8 +543,7 @@ function createBush(x: number, z: number): THREE.Mesh {
  * Membangun satu lampu taman rendah dengan kepala bercahaya lembut di sepanjang jalur outdoor.
  */
 function createGardenLamp(x: number, z: number): THREE.Group {
-  const lamp = new THREE.Group();
-  lamp.name = "Lampu Taman";
+  const lamp = tagBlueprintObject(new THREE.Group(), { key: "gardenLamp" });
   lamp.position.set(x, 0, z);
 
   const post = new THREE.Mesh(
@@ -524,8 +573,7 @@ function createGardenLamp(x: number, z: number): THREE.Group {
  * Membangun unit TV dinding ukuran 2x beserta bracket logam tipis pada dinding timur lounge area.
  */
 function createLoungeWallTv(wallInnerX: number, z: number): THREE.Group {
-  const tv = new THREE.Group();
-  tv.name = "TV Dinding Lounge";
+  const tv = tagBlueprintObject(new THREE.Group(), { key: "loungeWallTv" });
   tv.position.set(wallInnerX, 0, z);
   tv.rotation.y = -Math.PI / 2;
 
@@ -585,8 +633,7 @@ function createWorkingWallLedMonitor(
   wallInnerZ: number,
   wallboardTexture: THREE.CanvasTexture,
 ): { monitor: THREE.Group; screenMaterial: THREE.MeshBasicMaterial } {
-  const monitor = new THREE.Group();
-  monitor.name = "Monitor LED Dinding Working";
+  const monitor = tagBlueprintObject(new THREE.Group(), { key: "workingWallLedMonitor" });
 
   const frameWidth = 4.5;
   const frameHeight = 2.04;
@@ -655,9 +702,11 @@ function createWorkingWallLedMonitor(
 /**
  * Membangun modul Dekorasi kantor 3D meliputi tanaman pot, pohon outdoor, lampu taman, dan LED wallboard real-time.
  */
-export function createDekorasi(): DekorasiSystem {
+export function createDekorasi(initialLocale: Locale = DEFAULT_LOCALE): DekorasiSystem {
   const group = new THREE.Group();
   group.name = "Dekorasi";
+  let currentLocale: Locale = initialLocale;
+  let hasExternalWallboardData = false;
 
   // Menempatkan tanaman pot dalam ruangan mengikuti batas area terbaru tanpa bertabrakan dengan furnitur
   const indoorPlantCoords: readonly (readonly [number, number])[] = [
@@ -720,11 +769,12 @@ export function createDekorasi(): DekorasiSystem {
     activeAgents: 0,
     totalAgents: 0,
     connectionStatus: "empty",
-    generatedAtWib: "Menghubungkan...",
+    generatedAtLabel: getDictionary(currentLocale).scene3d.wallboard.connecting,
     activeChecklist: null,
     pendingFeedbackActive: false,
   };
-  renderWallboardCanvas(wallboardCanvas, initialWallboardData);
+  let lastWallboardData: OfficeWallboardData = initialWallboardData;
+  renderWallboardCanvas(wallboardCanvas, initialWallboardData, currentLocale);
 
   const wallboardTexture = new THREE.CanvasTexture(wallboardCanvas);
   wallboardTexture.colorSpace = THREE.SRGBColorSpace;
@@ -741,19 +791,47 @@ export function createDekorasi(): DekorasiSystem {
   group.add(wallLed.monitor);
   group.add(createLoungeWallTv(loungeEastWallInnerX, 4.2));
 
-  let lastWallboardSignature: string | null = buildWallboardSignature(initialWallboardData);
+  let lastWallboardSignature: string | null = buildWallboardSignature(
+    initialWallboardData,
+    currentLocale,
+  );
 
   /**
    * Memperbarui tekstur CanvasTexture layar LED dinding working area in-place hanya saat signature konten berubah.
    */
   const updateWallboard = (data: OfficeWallboardData): void => {
-    const nextSignature = buildWallboardSignature(data);
+    hasExternalWallboardData = true;
+    lastWallboardData = data;
+    const nextSignature = buildWallboardSignature(data, currentLocale);
     if (nextSignature === lastWallboardSignature) {
       return;
     }
     lastWallboardSignature = nextSignature;
 
-    renderWallboardCanvas(wallboardCanvas, data);
+    renderWallboardCanvas(wallboardCanvas, data, currentLocale);
+    wallboardTexture.needsUpdate = true;
+  };
+
+  /**
+   * Memperbarui teks wallboard LED saat bahasa antarmuka berubah tanpa membangun ulang mesh dinding.
+   */
+  const setLocale = (locale: Locale): void => {
+    if (currentLocale === locale) {
+      return;
+    }
+    currentLocale = locale;
+    if (!hasExternalWallboardData) {
+      lastWallboardData = {
+        ...lastWallboardData,
+        generatedAtLabel: getDictionary(locale).scene3d.wallboard.connecting,
+      };
+    }
+    const nextSignature = buildWallboardSignature(lastWallboardData, currentLocale);
+    if (nextSignature === lastWallboardSignature) {
+      return;
+    }
+    lastWallboardSignature = nextSignature;
+    renderWallboardCanvas(wallboardCanvas, lastWallboardData, currentLocale);
     wallboardTexture.needsUpdate = true;
   };
 
@@ -767,5 +845,5 @@ export function createDekorasi(): DekorasiSystem {
     clearGroup(group);
   };
 
-  return { group, updateWallboard, dispose };
+  return { group, updateWallboard, setLocale, dispose };
 }

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, getDictionary, type Locale } from "@/lib/i18n";
 import { AREA_BOUNDS, FLOOR_SURFACE_Y } from "@/lib/three/area";
 import { LOUNGE_STROLL_POINTS } from "@/lib/three/properti";
 import {
@@ -142,22 +143,27 @@ function isPointInsideBounds(x: number, z: number, bounds: AreaBounds): boolean 
 }
 
 /**
- * Menentukan nama area kantor berdasarkan posisi koordinat dunia X dan Z terhadap batas area eksisting.
+ * Menentukan nama area kantor berdasarkan posisi koordinat dunia X dan Z serta kode bahasa aktif.
  */
-export function resolveBlueprintAreaName(x: number, z: number): string {
+export function resolveBlueprintAreaName(
+  x: number,
+  z: number,
+  locale: Locale = DEFAULT_LOCALE,
+): string {
+  const areas = getDictionary(locale).scene3d.areas;
   if (isPointInsideBounds(x, z, AREA_BOUNDS.server)) {
-    return "Server Area";
+    return areas.server;
   }
   if (isPointInsideBounds(x, z, AREA_BOUNDS.working)) {
-    return "Working Area";
+    return areas.working;
   }
   if (isPointInsideBounds(x, z, AREA_BOUNDS.coridor)) {
-    return "Coridor";
+    return areas.coridor;
   }
   if (isPointInsideBounds(x, z, AREA_BOUNDS.lounge)) {
-    return "Lounge Area";
+    return areas.lounge;
   }
-  return "Outdoor";
+  return areas.outdoor;
 }
 
 /**

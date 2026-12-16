@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n";
 import { AREA_BOUNDS } from "@/lib/three/area";
 import {
   animateVisitingRackPose,
@@ -710,6 +711,7 @@ function finishRackVisitAndReturnHome(
   elapsedSeconds: number,
   navGrid: OfficeNavigationGrid,
   blueprintModeEnabled: boolean,
+  locale: Locale,
 ): void {
   if (rig.rackVisitFolder) {
     rig.rackVisitCooldownMap.set(
@@ -723,7 +725,7 @@ function finishRackVisitAndReturnHome(
   rig.activity = rig.homeActivity;
   rig.targetSlot = { ...rig.homeSlot };
   syncActivityProp(rig, rig.activity, blueprintModeEnabled);
-  syncAvatarBadge(rig, rig.agent, rig.activity);
+  syncAvatarBadge(rig, rig.agent, rig.activity, locale);
 
   const waypoints = buildTransitionWaypoints(
     rig.root.position.x,
@@ -757,6 +759,7 @@ export function tickVisitingRackState(
   t: number,
   navGrid: OfficeNavigationGrid,
   blueprintModeEnabled: boolean,
+  locale: Locale = DEFAULT_LOCALE,
 ): boolean {
   if (rig.activity !== "visiting_rack") {
     return false;
@@ -766,7 +769,7 @@ export function tickVisitingRackState(
     rig.rackVisitUntil = elapsedSeconds + RACK_VISIT_DURATION_SECONDS;
   }
   if (elapsedSeconds >= rig.rackVisitUntil) {
-    finishRackVisitAndReturnHome(rig, elapsedSeconds, navGrid, blueprintModeEnabled);
+    finishRackVisitAndReturnHome(rig, elapsedSeconds, navGrid, blueprintModeEnabled, locale);
     return true;
   }
   animateVisitingRackPose(rig, t);

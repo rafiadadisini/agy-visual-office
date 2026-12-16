@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, getDictionary, type Locale } from "@/lib/i18n";
 import {
   getSharedBoxGeometry,
   getSharedStandardMaterial,
@@ -172,24 +173,66 @@ function createGlassPanel(
   return panel;
 }
 
+type BlueprintAreaSignKey = Exclude<OfficeAreaId, "overview">;
+
 /**
- * Membuat papan penanda nama area yang hanya tampil saat Mode Blueprint aktif.
+ * Membuat tekstur kanvas papan nama area dalam huruf kapital sesuai kode bahasa aktif.
  */
-function createAreaSign(label: string, x: number, y: number, z: number): THREE.Sprite {
-  const texture = createLabelTexture(label, {
+function createAreaSignTexture(areaKey: BlueprintAreaSignKey, locale: Locale): THREE.CanvasTexture {
+  const label = getDictionary(locale).scene3d.areas[areaKey].toUpperCase();
+  return createLabelTexture(label, {
     width: 448,
     height: 96,
     backgroundColor: "rgba(15, 23, 42, 0.82)",
     borderColor: "rgba(226, 232, 240, 0.55)",
     fontSize: 34,
   });
+}
+
+/**
+ * Membuat papan penanda nama area yang hanya tampil saat Mode Blueprint aktif.
+ */
+function createAreaSign(
+  areaKey: BlueprintAreaSignKey,
+  x: number,
+  y: number,
+  z: number,
+  locale: Locale,
+): THREE.Sprite {
+  const texture = createAreaSignTexture(areaKey, locale);
   const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
   const sprite = new THREE.Sprite(material);
   sprite.position.set(x, y, z);
   sprite.scale.set(4.2, 0.9, 1);
   sprite.visible = false;
   sprite.userData.isAreaSign = true;
+  sprite.userData.areaKey = areaKey;
+  sprite.userData.locale = locale;
   return sprite;
+}
+
+/**
+ * Memperbarui tekstur seluruh papan nama area pada grup Area saat bahasa antarmuka berubah.
+ */
+export function updateAreaSignsLocale(areasGroup: THREE.Group, locale: Locale): void {
+  for (const child of areasGroup.children) {
+    if (
+      !(child instanceof THREE.Sprite) ||
+      child.userData?.isAreaSign !== true ||
+      child.userData.locale === locale
+    ) {
+      continue;
+    }
+    const areaKey = child.userData.areaKey as BlueprintAreaSignKey | undefined;
+    if (!areaKey) {
+      continue;
+    }
+    const previousMap = child.material.map;
+    child.material.map = createAreaSignTexture(areaKey, locale);
+    child.material.needsUpdate = true;
+    child.userData.locale = locale;
+    previousMap?.dispose();
+  }
 }
 
 /**
@@ -219,7 +262,7 @@ function createRoomFloor(bounds: AreaBounds, color: number, elevation = 0.12): T
 /**
  * Membangun seluruh struktur lima area kantor 3D beserta dinding, kaca koridor, dan papan nama.
  */
-export function createAreas(): THREE.Group {
+export function createAreas(initialLocale: Locale = DEFAULT_LOCALE): THREE.Group {
   const group = new THREE.Group();
   group.name = "Area";
 
@@ -291,11 +334,11 @@ export function createAreas(): THREE.Group {
   group.add(createGlassPanel(lounge.width - 0.4, 0.7, 0.08, lounge.centerX, 0.855, lounge.maxZ));
 
   // Menambahkan papan nama untuk lima area utama kantor
-  group.add(createAreaSign("SERVER AREA", server.centerX, 2.35, server.minZ + 0.4));
-  group.add(createAreaSign("WORKING AREA", working.centerX, 4.35, working.minZ + 0.4));
-  group.add(createAreaSign("CORIDOR", coridor.centerX, 2.2, coridor.minZ + 0.2));
-  group.add(createAreaSign("LOUNGE AREA", lounge.centerX, 2.35, lounge.minZ + 0.4));
-  group.add(createAreaSign("OUTDOOR AREA", 7, 1.9, 15.4));
+  group.add(createAreaSign("server", server.centerX, 2.35, server.minZ + 0.4, initialLocale));
+  group.add(createAreaSign("working", working.centerX, 4.35, working.minZ + 0.4, initialLocale));
+  group.add(createAreaSign("coridor", coridor.centerX, 2.2, coridor.minZ + 0.2, initialLocale));
+  group.add(createAreaSign("lounge", lounge.centerX, 2.35, lounge.minZ + 0.4, initialLocale));
+  group.add(createAreaSign("outdoor", 7, 1.9, 15.4, initialLocale));
 
   return group;
 }

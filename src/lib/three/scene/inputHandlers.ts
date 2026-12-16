@@ -1,3 +1,4 @@
+import type * as THREE from "three";
 import type { BlueprintSystem } from "@/lib/three/blueprint";
 import {
   isEditableTarget,
@@ -14,6 +15,7 @@ import type { BlueprintInspectionData } from "@/lib/three/types";
 export interface SceneInputHandlers {
   setBlueprintMode: (enabled: boolean) => void;
   clearBlueprintPin: () => void;
+  refreshBlueprintInspection: () => void;
   clearKeyboardState: () => void;
   getPressedMoveKeys: () => ReadonlySet<MoveKey>;
   isShiftActive: () => boolean;
@@ -42,6 +44,11 @@ export function createSceneInputHandlers(params: {
 
   let isBlueprintMode = false;
   let pinnedCellCode: string | null = null;
+  let lastInspectionHit: {
+    point: THREE.Vector3;
+    targetObject: THREE.Object3D | null;
+    isPinned: boolean;
+  } | null = null;
   let pointerDownPos: { x: number; y: number } | null = null;
   const activePointers = new Set<number>();
   let hadMultiTouch = false;
@@ -55,14 +62,20 @@ export function createSceneInputHandlers(params: {
     if (!isBlueprintMode || pinnedCellCode !== null) {
       return;
     }
-    const data = raycaster.inspectBlueprintPointer(event, false);
-    if (!data) {
+    const hit = raycaster.inspectBlueprintPointer(event, false);
+    if (!hit) {
+      lastInspectionHit = null;
       blueprintSystem.clearHighlight();
       onBlueprintInspect?.(null);
       return;
     }
-    blueprintSystem.setHighlight(data.colIndex, data.rowIndex, false);
-    onBlueprintInspect?.(data);
+    lastInspectionHit = {
+      point: hit.point,
+      targetObject: hit.targetObject,
+      isPinned: false,
+    };
+    blueprintSystem.setHighlight(hit.data.colIndex, hit.data.rowIndex, false);
+    onBlueprintInspect?.(hit.data);
   };
 
   /**
@@ -118,17 +131,23 @@ export function createSceneInputHandlers(params: {
       return;
     }
 
-    const data = raycaster.inspectBlueprintPointer(event, true);
-    if (!data || pinnedCellCode === data.cellCode) {
+    const hit = raycaster.inspectBlueprintPointer(event, true);
+    if (!hit || pinnedCellCode === hit.data.cellCode) {
       pinnedCellCode = null;
+      lastInspectionHit = null;
       blueprintSystem.clearHighlight();
       onBlueprintInspect?.(null);
       return;
     }
 
-    pinnedCellCode = data.cellCode;
-    blueprintSystem.setHighlight(data.colIndex, data.rowIndex, true);
-    onBlueprintInspect?.(data);
+    pinnedCellCode = hit.data.cellCode;
+    lastInspectionHit = {
+      point: hit.point,
+      targetObject: hit.targetObject,
+      isPinned: true,
+    };
+    blueprintSystem.setHighlight(hit.data.colIndex, hit.data.rowIndex, true);
+    onBlueprintInspect?.(hit.data);
   };
 
   /**
@@ -154,6 +173,7 @@ export function createSceneInputHandlers(params: {
     if (!isBlueprintMode || pinnedCellCode !== null) {
       return;
     }
+    lastInspectionHit = null;
     blueprintSystem.clearHighlight();
     onBlueprintInspect?.(null);
   };
@@ -211,8 +231,26 @@ export function createSceneInputHandlers(params: {
    */
   const clearBlueprintPin = (): void => {
     pinnedCellCode = null;
+    lastInspectionHit = null;
     blueprintSystem.clearHighlight();
     onBlueprintInspect?.(null);
+  };
+
+  /**
+   * Memperbarui teks inspeksi blueprint aktif saat bahasa antarmuka berubah tanpa menggeser sel terpilih.
+   */
+  const refreshBlueprintInspection = (): void => {
+    if (!isBlueprintMode || !lastInspectionHit) {
+      return;
+    }
+    const updated = raycaster.resolveBlueprintHit(
+      lastInspectionHit.point,
+      lastInspectionHit.targetObject,
+      lastInspectionHit.isPinned,
+    );
+    if (updated) {
+      onBlueprintInspect?.(updated);
+    }
   };
 
   /**
@@ -242,6 +280,7 @@ export function createSceneInputHandlers(params: {
   const dispose = (): void => {
     clearKeyboardState();
     activePointers.clear();
+    lastInspectionHit = null;
     pointerDownPos = null;
     domElement.removeEventListener("pointermove", handlePointerMove);
     domElement.removeEventListener("pointerdown", handlePointerDown);
@@ -256,6 +295,7 @@ export function createSceneInputHandlers(params: {
   return {
     setBlueprintMode,
     clearBlueprintPin,
+    refreshBlueprintInspection,
     clearKeyboardState,
     getPressedMoveKeys,
     isShiftActive,

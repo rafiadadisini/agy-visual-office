@@ -1,4 +1,4 @@
-# Mengabaikan direktori dependensi, hasil build, dan repositori kontrol versi
+# Mengabaikan dependensi, output build, dan metadata version control
 node_modules
 .next
 out
@@ -7,13 +7,16 @@ build
 .gitignore
 .github
 
-# Mengabaikan konfigurasi kontainer dan file definisi build agar cache layer tetap optimal
+# Mengabaikan definisi kontainer, file Compose, dan skrip instalasi
 Dockerfile*
 compose*.yaml
 compose*.yml
+docker-compose*.yaml
+docker-compose*.yml
 .dockerignore
+install/
 
-# Mengabaikan file log, konfigurasi environment sensitif, dan dokumentasi
+# Mengabaikan log, file environment sensitif, dokumentasi, dan artifak pengujian
 *.log
 .env*
 *.md
@@ -22,7 +25,7 @@ docs
 coverage
 *.tsbuildinfo
 
-# Mengabaikan file sementara sistem operasi dan editor
+# Mengabaikan file sistem operasi, editor, dan file sementara
 .DS_Store
 .vscode
 .idea

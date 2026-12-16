@@ -1,7 +1,7 @@
 # Mengabaikan dependensi Node.js
 node_modules/
 
-# Mengabaikan hasil build dan cache Next.js serta TypeScript
+# Mengabaikan output build dan cache Next.js serta TypeScript
 .next/
 out/
 build/
@@ -9,18 +9,27 @@ dist/
 *.tsbuildinfo
 next-env.d.ts
 
-# Mengabaikan file environment lokal sambil mempertahankan contoh konfigurasi
+# Mengabaikan file environment lokal sambil mempertahankan template contoh
 .env
 .env.*
 !.env.example
 
-# Mengabaikan file sementara Docker dan pengujian lokal
+# Mengabaikan cache pengujian dan build tool
 coverage/
 .turbo/
+
+# Mengabaikan file IDE, editor, dan file sementara
+.vscode/
+.idea/
+*.swp
+*.swo
+tmp/
+temp/
 
 # Mengabaikan file sistem operasi dan log
 .DS_Store
 Thumbs.db
+Desktop.ini
 *.log
 npm-debug.log*
 yarn-debug.log*

@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 import { useId, useRef } from "react";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { InspectorField } from "@/components/floating/InspectorField";
-import { formatNumberId, formatTimestampWib } from "@/components/monitoring/runtimeViewUtils";
+import { formatLocaleNumber, formatLocaleTimestamp } from "@/components/localeFormat";
 import { useDialogFocusTrap } from "@/components/useDialogFocusTrap";
+import { formatTemplate, type I18nDictionary, type Locale } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type {
   WorkspaceFolderItem,
@@ -19,6 +21,7 @@ import type {
  */
 export interface RackInspectorDrawerProps {
   folder: WorkspaceFolderItem | null;
+  timezone?: string | null;
   isTopLayer?: boolean;
   onClose: () => void;
 }
@@ -29,13 +32,11 @@ interface BadgeMeta {
   badgeClass: string;
 }
 
-const FOLDER_KIND_META: Record<WorkspaceFolderKind, { label: string; icon: IconDefinition }> = {
-  code: { label: "Kode Program", icon: DASHBOARD_ICONS.gitBranch },
-  wiki_memory: { label: "Wiki Memory", icon: DASHBOARD_ICONS.book },
-  wiki_knowledge: { label: "Wiki Knowledge", icon: DASHBOARD_ICONS.book },
-  wiki_glosarium: { label: "Wiki Glosarium", icon: DASHBOARD_ICONS.book },
-  trash: { label: "Trash", icon: DASHBOARD_ICONS.trash },
-  workspace: { label: "Workspace", icon: DASHBOARD_ICONS.folder },
+const FOLDER_KIND_ICONS: Record<WorkspaceFolderKind, IconDefinition> = {
+  code: DASHBOARD_ICONS.gitBranch,
+  docs: DASHBOARD_ICONS.book,
+  trash: DASHBOARD_ICONS.trash,
+  workspace: DASHBOARD_ICONS.folder,
 };
 
 const NEUTRAL_BADGE_CLASS =
@@ -46,37 +47,46 @@ const GOLD_BADGE_CLASS =
   "border-royal_gold-300/60 bg-royal_gold-900 text-royal_gold-100 dark:border-royal_gold-500/50 dark:bg-royal_gold-100/60 dark:text-royal_gold-500";
 
 /**
- * Menentukan label dan gaya badge status repositori Git pada rak folder terpilih.
+ * Menentukan label terlokalisasi dan gaya badge status repositori Git pada rak folder terpilih.
  */
-function resolveGitStatusMeta(git: WorkspaceGitSummary): { label: string; badgeClass: string } {
+function resolveGitStatusMeta(
+  git: WorkspaceGitSummary,
+  locale: Locale,
+  t: I18nDictionary,
+): { label: string; badgeClass: string } {
   if (!git.isRepo) {
-    return { label: "Bukan Repositori", badgeClass: NEUTRAL_BADGE_CLASS };
+    return { label: t.inspector.rack.gitNotRepo, badgeClass: NEUTRAL_BADGE_CLASS };
   }
   return git.isDirty
-    ? { label: `Dirty (${formatNumberId(git.dirtyCount)})`, badgeClass: GOLD_BADGE_CLASS }
-    : { label: "Bersih", badgeClass: CYAN_BADGE_CLASS };
+    ? {
+        label: formatTemplate(t.inspector.rack.gitDirtyTemplate, {
+          count: formatLocaleNumber(git.dirtyCount, locale),
+        }),
+        badgeClass: GOLD_BADGE_CLASS,
+      }
+    : { label: t.inspector.rack.gitClean, badgeClass: CYAN_BADGE_CLASS };
 }
 
 /**
- * Menentukan penanda sumber aktivitas terakhir pada rak folder terpilih.
+ * Menentukan penanda sumber aktivitas terakhir terlokalisasi pada rak folder terpilih.
  */
-function resolveActivitySourceMeta(folder: WorkspaceFolderItem): BadgeMeta {
+function resolveActivitySourceMeta(folder: WorkspaceFolderItem, t: I18nDictionary): BadgeMeta {
   if (folder.lastActivitySource === "manual" || folder.manualActivityActive) {
     return {
-      label: "Pengguna (Manual)",
+      label: t.inspector.rack.activitySources.manual,
       icon: DASHBOARD_ICONS.user,
       badgeClass: GOLD_BADGE_CLASS,
     };
   }
   if (folder.lastActivitySource === "agent") {
     return {
-      label: "Agent",
+      label: t.inspector.rack.activitySources.agent,
       icon: DASHBOARD_ICONS.agent,
       badgeClass: CYAN_BADGE_CLASS,
     };
   }
   return {
-    label: "Belum ada aktivitas terbaru",
+    label: t.inspector.rack.activitySources.none,
     icon: DASHBOARD_ICONS.statusDot,
     badgeClass: NEUTRAL_BADGE_CLASS,
   };
@@ -87,9 +97,11 @@ function resolveActivitySourceMeta(folder: WorkspaceFolderItem): BadgeMeta {
  */
 export function RackInspectorDrawer({
   folder,
+  timezone = null,
   isTopLayer = true,
   onClose,
 }: Readonly<RackInspectorDrawerProps>): ReactNode {
+  const { locale, t } = useLocale();
   const headingId = useId();
   const dialogRef = useRef<HTMLElement | null>(null);
 
@@ -99,11 +111,12 @@ export function RackInspectorDrawer({
     return null;
   }
 
-  const categoryMeta = FOLDER_KIND_META[folder.kind];
-  const gitStatusMeta = resolveGitStatusMeta(folder.git);
-  const activitySourceMeta = resolveActivitySourceMeta(folder);
+  const categoryIcon = FOLDER_KIND_ICONS[folder.kind];
+  const categoryLabel = t.inspector.rack.kinds[folder.kind];
+  const gitStatusMeta = resolveGitStatusMeta(folder.git, locale, t);
+  const activitySourceMeta = resolveActivitySourceMeta(folder, t);
   const hasCommitInfo = Boolean(
-    folder.git.lastCommitHash || folder.git.lastCommitMessage || folder.git.lastCommitAtWib,
+    folder.git.lastCommitHash || folder.git.lastCommitMessage || folder.git.lastCommitAt,
   );
 
   return (
@@ -111,7 +124,7 @@ export function RackInspectorDrawer({
       <button
         type="button"
         tabIndex={-1}
-        aria-label="Tutup latar belakang inspeksi rak"
+        aria-label={t.inspector.rack.closeBackdropAriaLabel}
         onClick={onClose}
         className="fixed inset-0 bg-dark_teal-100/35 backdrop-blur-[0.125rem] transition-opacity"
       />
@@ -155,8 +168,8 @@ export function RackInspectorDrawer({
 
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-md border border-dark_teal-700/40 bg-mint_cream-800 px-2 py-0.5 text-[0.7rem] font-medium text-dark_teal-400 dark:border-dark_teal-500/50 dark:bg-dark_teal-300 dark:text-dark_teal-900">
-                <FontAwesomeIcon icon={categoryMeta.icon} className="h-3 w-3" />
-                <span>{categoryMeta.label}</span>
+                <FontAwesomeIcon icon={categoryIcon} className="h-3 w-3" />
+                <span>{categoryLabel}</span>
               </span>
 
               {folder.manualActivityActive && (
@@ -164,7 +177,7 @@ export function RackInspectorDrawer({
                   className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[0.7rem] font-semibold ${GOLD_BADGE_CLASS}`}
                 >
                   <FontAwesomeIcon icon={DASHBOARD_ICONS.user} className="h-2.5 w-2.5" />
-                  <span>Aktivitas Manual</span>
+                  <span>{t.inspector.rack.manualActivityBadge}</span>
                 </span>
               )}
             </div>
@@ -173,7 +186,7 @@ export function RackInspectorDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup panel inspeksi rak"
+            aria-label={t.inspector.rack.closePanelAriaLabel}
             className="inline-flex min-h-[2.75rem] min-w-[2.75rem] shrink-0 items-center justify-center rounded-lg border border-dark_teal-900 text-dark_teal-500 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
           >
             <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-4 w-4" />
@@ -183,22 +196,22 @@ export function RackInspectorDrawer({
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
           <div className="grid grid-cols-2 gap-2">
             <InspectorField
-              label="Jumlah Item"
-              value={folder.itemCount !== null ? formatNumberId(folder.itemCount) : "-"}
+              label={t.inspector.rack.itemCountLabel}
+              value={folder.itemCount !== null ? formatLocaleNumber(folder.itemCount, locale) : "-"}
             />
             <InspectorField
-              label="Perubahan Terakhir (WIB)"
-              value={folder.updatedAtWib?.trim() || formatTimestampWib(folder.updatedAt)}
+              label={t.inspector.rack.lastUpdatedLabel}
+              value={formatLocaleTimestamp(folder.updatedAt, locale, timezone)}
             />
           </div>
 
           <section
-            aria-label="Status Git folder"
+            aria-label={t.inspector.rack.gitSectionAriaLabel}
             className="flex flex-col gap-2.5 rounded-lg border border-dark_teal-900 bg-mint_cream-800 p-3 dark:border-dark_teal-400 dark:bg-dark_teal-300"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[0.7rem] font-semibold uppercase tracking-wide text-dark_teal-500 dark:text-dark_teal-800">
-                Status Git
+                {t.inspector.rack.gitStatusTitle}
               </span>
               <span
                 className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[0.7rem] font-semibold ${gitStatusMeta.badgeClass}`}
@@ -210,7 +223,7 @@ export function RackInspectorDrawer({
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 text-dark_teal-500 dark:text-dark_teal-800">
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.gitBranch} className="h-3 w-3" />
-                <span>Branch</span>
+                <span>{t.inspector.rack.gitBranchLabel}</span>
               </span>
               <span
                 className={`truncate text-dark_teal-100 dark:text-mint_cream-500 ${
@@ -223,7 +236,7 @@ export function RackInspectorDrawer({
 
             <div className="flex flex-col gap-1 border-t border-dark_teal-900/70 pt-2 dark:border-dark_teal-400/70">
               <span className="text-[0.7rem] font-semibold uppercase tracking-wide text-dark_teal-500 dark:text-dark_teal-800">
-                Commit Terakhir
+                {t.inspector.rack.lastCommitLabel}
               </span>
               {hasCommitInfo ? (
                 <div className="flex flex-col gap-1 text-xs">
@@ -232,8 +245,7 @@ export function RackInspectorDrawer({
                       {folder.git.lastCommitHash ?? "-"}
                     </span>
                     <span className="text-[0.7rem] text-dark_teal-500 dark:text-dark_teal-800">
-                      {folder.git.lastCommitAtWib?.trim() ||
-                        formatTimestampWib(folder.git.lastCommitAt)}
+                      {formatLocaleTimestamp(folder.git.lastCommitAt, locale, timezone)}
                     </span>
                   </div>
                   <p className="break-words leading-relaxed text-dark_teal-100 dark:text-mint_cream-500">
@@ -247,12 +259,12 @@ export function RackInspectorDrawer({
           </section>
 
           <section
-            aria-label="Aktivitas terakhir folder"
+            aria-label={t.inspector.rack.lastActivitySectionAriaLabel}
             className="flex flex-col gap-2 rounded-lg border border-dark_teal-900 bg-mint_cream-800 p-3 dark:border-dark_teal-400 dark:bg-dark_teal-300"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[0.7rem] font-semibold uppercase tracking-wide text-dark_teal-500 dark:text-dark_teal-800">
-                Aktivitas Terakhir
+                {t.inspector.rack.lastActivityTitle}
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[0.7rem] font-semibold ${activitySourceMeta.badgeClass}`}
@@ -273,7 +285,7 @@ export function RackInspectorDrawer({
             onClick={onClose}
             className="inline-flex min-h-[2.75rem] items-center justify-center gap-1.5 rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-4 py-2 text-xs font-semibold text-dark_teal-200 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:bg-dark_teal-300 dark:text-mint_cream-500 dark:hover:bg-dark_teal-400"
           >
-            <span>Tutup</span>
+            <span>{t.common.actions.close}</span>
           </button>
         </footer>
       </aside>

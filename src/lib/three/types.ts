@@ -1,3 +1,4 @@
+import type { Locale } from "@/lib/i18n";
 import type {
   WorkflowCycleState,
   WorkspaceFolderKind,
@@ -100,7 +101,7 @@ export interface OfficeWallboardData {
   activeAgents: number;
   totalAgents: number;
   connectionStatus: string;
-  generatedAtWib: string;
+  generatedAtLabel: string;
   activeWorks?: readonly OfficeWallboardWorkItem[];
   activeChecklist: {
     title: string;
@@ -136,7 +137,6 @@ export interface OfficeServerFolderInput {
   manualActivityActive?: boolean;
   lastActivitySource?: "agent" | "manual" | null;
   lastActivitySummary?: string | null;
-  updatedAtWib?: string;
 }
 
 /**
@@ -248,6 +248,7 @@ export interface BlueprintAgentRoute {
  */
 export interface OfficeSceneOptions {
   theme?: SceneThemeMode;
+  locale?: Locale;
   onTargetAgentChange?: (agentId: string | null) => void;
   onTourModeChange?: (enabled: boolean) => void;
   onBlueprintInspect?: (data: BlueprintInspectionData | null) => void;

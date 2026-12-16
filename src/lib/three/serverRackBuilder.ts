@@ -1,10 +1,10 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, formatTemplate, getDictionary, type Locale } from "@/lib/i18n";
 import type { WorkspaceFolderKind } from "@/lib/runtime/types";
 import { FLOOR_SURFACE_Y } from "@/lib/three/area";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import {
   getSharedBoxGeometry,
-  getSharedCylinderGeometry,
-  getSharedOctahedronGeometry,
   getSharedStandardMaterial,
 } from "@/lib/three/sharedAssets";
 import type { OfficeServerFolderInput } from "@/lib/three/types";
@@ -44,23 +44,11 @@ const RACK_CATEGORY_STYLES: Record<WorkspaceFolderKind, RackCategoryStyle> = {
     accentColor: 0x22d3ee,
     borderColor: "rgba(34, 211, 238, 0.72)",
   },
-  wiki_memory: {
-    cabinetColor: 0x1e293b,
-    bezelColor: 0x0f172a,
-    accentColor: 0x14b8a6,
-    borderColor: "rgba(20, 184, 166, 0.78)",
-  },
-  wiki_knowledge: {
+  docs: {
     cabinetColor: 0x1e293b,
     bezelColor: 0x0f172a,
     accentColor: 0x6366f1,
     borderColor: "rgba(99, 102, 241, 0.78)",
-  },
-  wiki_glosarium: {
-    cabinetColor: 0x1e293b,
-    bezelColor: 0x0f172a,
-    accentColor: 0x10b981,
-    borderColor: "rgba(16, 185, 129, 0.78)",
   },
   trash: {
     cabinetColor: 0xf97316,
@@ -77,50 +65,49 @@ const RACK_CATEGORY_STYLES: Record<WorkspaceFolderKind, RackCategoryStyle> = {
 };
 
 /**
- * Menyusun subtitle ringkas papan label rak server dari ringkasan Git atau jumlah item folder.
+ * Menyusun subtitle ringkas papan label rak server dari ringkasan Git atau jumlah item folder sesuai bahasa aktif.
  */
-function resolveRackSubtitle(folder: OfficeServerFolderInput): string | undefined {
+export function resolveRackSubtitle(
+  folder: OfficeServerFolderInput,
+  locale: Locale = DEFAULT_LOCALE,
+): string | undefined {
+  const rackDict = getDictionary(locale).scene3d.rack;
   if (folder.git?.isRepo) {
     const branch = folder.git.branch?.trim() || "HEAD";
     return folder.git.isDirty
-      ? `${branch} · dirty (${folder.git.dirtyCount})`
-      : `${branch} · bersih`;
+      ? formatTemplate(rackDict.gitDirtyTemplate, {
+          branch,
+          count: folder.git.dirtyCount,
+        })
+      : formatTemplate(rackDict.gitCleanTemplate, { branch });
   }
-  return typeof folder.itemCount === "number" ? `${folder.itemCount} item` : undefined;
+  return typeof folder.itemCount === "number"
+    ? formatTemplate(rackDict.itemCountTemplate, { count: folder.itemCount })
+    : undefined;
 }
 
 /**
- * Menambahkan ornamen kristal memori bercahaya teal di atas kabinet rak wiki_memory.
+ * Membuat tekstur kanvas papan label rak server berdasarkan metadata folder dan bahasa aktif.
  */
-function addMemoryCrystalOrnament(rack: THREE.Group, accentColor: number): void {
-  const pedestal = new THREE.Mesh(
-    getSharedCylinderGeometry(0.24, 0.28, 0.08, 8),
-    getSharedStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 }),
-  );
-  pedestal.position.set(0, 2.29, 0);
-  rack.add(pedestal);
-
-  const crystal = new THREE.Mesh(
-    getSharedOctahedronGeometry(0.21, 0),
-    getSharedStandardMaterial({
-      color: accentColor,
-      emissive: 0x0d9488,
-      emissiveIntensity: 0.48,
-      roughness: 0.22,
-      metalness: 0.25,
-    }),
-  );
-  crystal.scale.set(0.85, 1.35, 0.85);
-  crystal.position.set(0, 2.53, 0);
-  crystal.rotation.y = Math.PI / 4;
-  crystal.castShadow = true;
-  rack.add(crystal);
+function createServerRackLabelTexture(
+  folder: OfficeServerFolderInput,
+  borderColor: string,
+  locale: Locale,
+): THREE.CanvasTexture {
+  return createLabelTexture(folder.name, {
+    width: 384,
+    height: 112,
+    backgroundColor: "rgba(15, 23, 42, 0.92)",
+    borderColor: folder.manualActivityActive ? "rgba(250, 204, 21, 0.92)" : borderColor,
+    fontSize: 30,
+    subtitle: resolveRackSubtitle(folder, locale),
+  });
 }
 
 /**
- * Menambahkan miniatur susunan buku warna-warni di atas kabinet rak wiki_knowledge.
+ * Menambahkan miniatur susunan buku di atas kabinet rak dokumen.
  */
-function addKnowledgeBooksOrnament(rack: THREE.Group): void {
+function addDocsBooksOrnament(rack: THREE.Group): void {
   const tray = new THREE.Mesh(
     getSharedBoxGeometry(0.94, 0.05, 0.46),
     getSharedStandardMaterial({ color: 0x312e81, roughness: 0.6 }),
@@ -148,32 +135,6 @@ function addKnowledgeBooksOrnament(rack: THREE.Group): void {
     book.castShadow = true;
     rack.add(book);
   }
-}
-
-/**
- * Menambahkan blok indeks bersusun beraksen emerald di atas kabinet rak wiki_glosarium.
- */
-function addGlosariumBlocksOrnament(rack: THREE.Group): void {
-  const blockSpecs: readonly { w: number; d: number; y: number; color: number }[] = [
-    { w: 0.72, d: 0.48, y: 2.3, color: 0x059669 },
-    { w: 0.56, d: 0.4, y: 2.4, color: 0x10b981 },
-    { w: 0.4, d: 0.32, y: 2.5, color: 0x34d399 },
-  ];
-  const tabMat = getSharedStandardMaterial({ color: 0xfefce8, roughness: 0.5 });
-
-  blockSpecs.forEach((spec, index) => {
-    const block = new THREE.Mesh(
-      getSharedBoxGeometry(spec.w, 0.09, spec.d),
-      getSharedStandardMaterial({ color: spec.color, roughness: 0.55 }),
-    );
-    block.position.set(0, spec.y, 0);
-    block.castShadow = true;
-    rack.add(block);
-
-    const tab = new THREE.Mesh(getSharedBoxGeometry(0.12, 0.04, 0.06), tabMat);
-    tab.position.set(-spec.w / 2 + 0.14 + index * 0.08, spec.y + 0.055, spec.d / 2 - 0.04);
-    rack.add(tab);
-  });
 }
 
 /**
@@ -313,12 +274,19 @@ export function createServerRack(
   folder: OfficeServerFolderInput,
   x: number,
   z: number,
-): { rack: THREE.Group; glow: ServerRackGlowEntry } {
+  locale: Locale = DEFAULT_LOCALE,
+): {
+  rack: THREE.Group;
+  glow: ServerRackGlowEntry;
+  updateLabelLocale: (nextLocale: Locale) => void;
+} {
   const kind: WorkspaceFolderKind = folder.kind ?? "workspace";
   const style = RACK_CATEGORY_STYLES[kind];
 
-  const rack = new THREE.Group();
-  rack.name = `Rak Server (${folder.name})`;
+  const rack = tagBlueprintObject(new THREE.Group(), {
+    key: "serverRack",
+    name: folder.name,
+  });
   rack.userData.serverFolderName = folder.name;
   rack.position.set(x, FLOOR_SURFACE_Y, z);
 
@@ -395,29 +363,33 @@ export function createServerRack(
       rack.add(led);
     }
 
-    if (kind === "wiki_memory") {
-      addMemoryCrystalOrnament(rack, style.accentColor);
-    } else if (kind === "wiki_knowledge") {
-      addKnowledgeBooksOrnament(rack);
-    } else if (kind === "wiki_glosarium") {
-      addGlosariumBlocksOrnament(rack);
+    if (kind === "docs") {
+      addDocsBooksOrnament(rack);
     }
   }
 
-  const labelTexture = createLabelTexture(folder.name, {
-    width: 384,
-    height: 112,
-    backgroundColor: "rgba(15, 23, 42, 0.92)",
-    borderColor: folder.manualActivityActive ? "rgba(250, 204, 21, 0.92)" : style.borderColor,
-    fontSize: 30,
-    subtitle: resolveRackSubtitle(folder),
-  });
+  let labelLocale: Locale = locale;
+  const labelTexture = createServerRackLabelTexture(folder, style.borderColor, labelLocale);
   const labelSprite = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: labelTexture, transparent: true }),
   );
   labelSprite.position.set(0, 2.92, 0);
   labelSprite.scale.set(2.2, 0.64, 1);
   rack.add(labelSprite);
+
+  /**
+   * Memperbarui tekstur label rak server secara in-place saat kode bahasa berubah.
+   */
+  const updateLabelLocale = (nextLocale: Locale): void => {
+    if (labelLocale === nextLocale) {
+      return;
+    }
+    labelLocale = nextLocale;
+    const previousMap = labelSprite.material.map;
+    labelSprite.material.map = createServerRackLabelTexture(folder, style.borderColor, nextLocale);
+    labelSprite.material.needsUpdate = true;
+    previousMap?.dispose();
+  };
 
   const glow: ServerRackGlowEntry = {
     ledGreen: ledGreenMat,
@@ -431,5 +403,5 @@ export function createServerRack(
       : "clean";
   applyServerRackGlowStatus(glow, initialStatus, 0.5);
 
-  return { rack, glow };
+  return { rack, glow, updateLabelLocale };
 }

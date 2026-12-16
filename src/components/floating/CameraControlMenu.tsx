@@ -3,7 +3,10 @@
 import type { ReactNode } from "react";
 import { useId, useMemo, useRef } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
+import { formatLocaleNumber } from "@/components/localeFormat";
 import { useDismissibleLayer } from "@/components/useDismissibleLayer";
+import { formatTemplate, type I18nDictionary } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type { ConnectionStatus, RuntimeAgent, WorkspaceFolderItem } from "@/lib/runtime/types";
 import type { CameraTourMode } from "@/lib/three/types";
@@ -48,20 +51,23 @@ function buildActiveModeBadge(
   tourMode: CameraTourMode,
   followedAgentName: string | null,
   activeTourAgentName: string | null,
+  t: I18nDictionary,
 ): string | null {
   if (tourMode === "auto_follow") {
     return activeTourAgentName
-      ? `Tour Auto: ${activeTourAgentName}`
-      : "Tour Auto: Menunggu agent";
+      ? formatTemplate(t.floating.camera.tourBadgeAutoTemplate, { name: activeTourAgentName })
+      : t.floating.camera.tourBadgeAutoWaiting;
   }
 
   if (tourMode === "active_only") {
     return activeTourAgentName
-      ? `Tour Aktif: ${activeTourAgentName}`
-      : "Tour Aktif: Posisi default (menunggu agent aktif)";
+      ? formatTemplate(t.floating.camera.tourBadgeActiveTemplate, { name: activeTourAgentName })
+      : t.floating.camera.tourBadgeActiveWaiting;
   }
 
-  return followedAgentName ? `Follow: ${followedAgentName}` : null;
+  return followedAgentName
+    ? formatTemplate(t.floating.camera.followBadgeTemplate, { name: followedAgentName })
+    : null;
 }
 
 /**
@@ -83,6 +89,7 @@ export function CameraControlMenu({
   onSelectTourMode,
   onStopCameraMode,
 }: Readonly<CameraControlMenuProps>): ReactNode {
+  const { locale, t } = useLocale();
   const followPanelId = useId();
   const tourPanelId = useId();
   const rackPanelId = useId();
@@ -112,7 +119,7 @@ export function CameraControlMenu({
   const isFollowingValidAgent = tourMode === "none" && followedAgentName !== null && !isDisconnected;
   const activeModeBadge = isDisconnected
     ? null
-    : buildActiveModeBadge(tourMode, followedAgentName, activeTourAgentName);
+    : buildActiveModeBadge(tourMode, followedAgentName, activeTourAgentName, t);
   const activeAgentsCount = agents.filter((agent) => agent.status === "active").length;
 
   return (
@@ -120,7 +127,7 @@ export function CameraControlMenu({
       {activePanel === "follow" && (
         <section
           id={followPanelId}
-          aria-label="Panel Follow Agent"
+          aria-label={t.floating.camera.followPanelAriaLabel}
           className="absolute bottom-full left-0 z-20 mb-2 w-[min(21rem,calc(100vw-2rem))] rounded-xl border border-dark_teal-900 bg-mint_cream-900/95 p-3.5 shadow-lg backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/95"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-dark_teal-900 pb-2 dark:border-dark_teal-400">
@@ -129,15 +136,15 @@ export function CameraControlMenu({
                 icon={DASHBOARD_ICONS.followAgent}
                 className="h-3.5 w-3.5 text-strong_cyan-200 dark:text-strong_cyan-500"
               />
-              <span>Follow Agent</span>
+              <span>{t.floating.camera.followPanelTitle}</span>
               <span className="rounded-md bg-strong_cyan-900 px-1.5 py-0.5 text-[0.7rem] font-medium text-dark_teal-300 dark:bg-dark_teal-300 dark:text-dark_teal-900">
-                {agents.length}
+                {formatLocaleNumber(agents.length, locale)}
               </span>
             </div>
             <button
               type="button"
               onClick={onClosePanel}
-              aria-label="Tutup panel Follow Agent"
+              aria-label={t.floating.camera.closeFollowPanelAriaLabel}
               className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
             >
               <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3.5 w-3.5" />
@@ -152,10 +159,10 @@ export function CameraControlMenu({
               />
               <p>
                 {isDisconnected
-                  ? "Koneksi runtime terputus. Daftar agent tidak tersedia hingga mount host tersambung kembali."
+                  ? t.floating.camera.followDisconnected
                   : isWaitingConnection
-                    ? "Sedang memuat daftar agent asli dari layanan runtime backend."
-                    : "Belum ada agent yang terdeteksi pada workspace aktif."}
+                    ? t.floating.camera.followWaiting
+                    : t.floating.camera.followEmpty}
               </p>
             </div>
           ) : (
@@ -190,7 +197,7 @@ export function CameraControlMenu({
                           }`}
                         >
                           <FontAwesomeIcon icon={DASHBOARD_ICONS.statusDot} className="h-2 w-2" />
-                          <span>{isActive ? "Active" : "Idle"}</span>
+                          <span>{isActive ? t.common.states.active : t.common.states.idle}</span>
                         </span>
                       </button>
 
@@ -198,8 +205,12 @@ export function CameraControlMenu({
                         <button
                           type="button"
                           onClick={() => onInspectAgent(agent.id)}
-                          aria-label={`Inspeksi detail ${agent.name}`}
-                          title={`Inspeksi ${agent.name}`}
+                          aria-label={formatTemplate(t.floating.camera.inspectAgentAriaTemplate, {
+                            name: agent.name,
+                          })}
+                          title={formatTemplate(t.floating.camera.inspectAgentTitleTemplate, {
+                            name: agent.name,
+                          })}
                           className="inline-flex min-h-[2.75rem] min-w-[2.75rem] shrink-0 items-center justify-center rounded-lg border border-dark_teal-900 bg-mint_cream-800 text-dark_teal-400 transition-colors hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:bg-dark_teal-200 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
                         >
                           <FontAwesomeIcon icon={DASHBOARD_ICONS.info} className="h-3.5 w-3.5" />
@@ -217,7 +228,7 @@ export function CameraControlMenu({
                   className="inline-flex min-h-[2.75rem] w-full items-center justify-center gap-2 rounded-lg border border-grapefruit_pink-500/50 bg-grapefruit_pink-900/40 px-3 py-1.5 text-xs font-medium text-grapefruit_pink-200 transition-colors hover:bg-grapefruit_pink-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-grapefruit_pink-500/50 dark:bg-grapefruit_pink-100/30 dark:text-grapefruit_pink-500 dark:hover:bg-grapefruit_pink-100/50"
                 >
                   <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3 w-3" />
-                  <span>Lepas Follow Agent</span>
+                  <span>{t.floating.camera.unfollowAgent}</span>
                 </button>
               )}
             </div>
@@ -228,7 +239,7 @@ export function CameraControlMenu({
       {activePanel === "tour" && (
         <section
           id={tourPanelId}
-          aria-label="Panel Mode Tour"
+          aria-label={t.floating.camera.tourPanelAriaLabel}
           className="absolute bottom-full left-0 z-20 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-dark_teal-900 bg-mint_cream-900/95 p-3.5 shadow-lg backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/95"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-dark_teal-900 pb-2 dark:border-dark_teal-400">
@@ -237,12 +248,12 @@ export function CameraControlMenu({
                 icon={DASHBOARD_ICONS.tour}
                 className="h-3.5 w-3.5 text-strong_cyan-200 dark:text-strong_cyan-500"
               />
-              <span>Mode Tour Kamera</span>
+              <span>{t.floating.camera.tourPanelTitle}</span>
             </div>
             <button
               type="button"
               onClick={onClosePanel}
-              aria-label="Tutup panel Mode Tour"
+              aria-label={t.floating.camera.closeTourPanelAriaLabel}
               className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
             >
               <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3.5 w-3.5" />
@@ -262,10 +273,10 @@ export function CameraControlMenu({
             >
               <span className="flex items-center gap-2 text-xs font-semibold text-dark_teal-100 dark:text-mint_cream-500">
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.users} className="h-3.5 w-3.5" />
-                <span>Auto Follow (15 detik / agent)</span>
+                <span>{t.floating.camera.tourAutoTitle}</span>
               </span>
               <span className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-                Mengikuti seluruh agent aktif maupun idle di lounge area secara bergantian.
+                {t.floating.camera.tourAutoDescription}
               </span>
             </button>
 
@@ -281,20 +292,25 @@ export function CameraControlMenu({
             >
               <span className="flex items-center gap-2 text-xs font-semibold text-dark_teal-100 dark:text-mint_cream-500">
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.activeBolt} className="h-3.5 w-3.5" />
-                <span>Follow Agent Aktif (15 detik / agent)</span>
+                <span>{t.floating.camera.tourActiveOnlyTitle}</span>
               </span>
               <span className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-                Hanya mengikuti agent aktif di working area. Bila tidak ada agent aktif, kamera kembali ke posisi default dan otomatis mengikuti kembali saat ada agent aktif.
+                {t.floating.camera.tourActiveOnlyDescription}
               </span>
             </button>
 
             <div className="flex items-center justify-between gap-2 rounded-lg border border-dark_teal-700/40 bg-dark_teal-900/40 px-2.5 py-2 text-xs text-dark_teal-400 dark:border-dark_teal-600/50 dark:bg-dark_teal-300 dark:text-dark_teal-900">
               <span>
                 {tourMode === "active_only" && activeAgentsCount === 0
-                  ? "Tidak ada agent aktif saat ini. Kamera menunggu di posisi default."
+                  ? t.floating.camera.tourNoActiveAgents
                   : activeTourAgentName && tourMode !== "none"
-                    ? `Target saat ini: ${activeTourAgentName}`
-                    : `Tersedia ${agents.length} agent (${activeAgentsCount} aktif).`}
+                    ? formatTemplate(t.floating.camera.tourCurrentTargetTemplate, {
+                        name: activeTourAgentName,
+                      })
+                    : formatTemplate(t.floating.camera.tourAvailableSummaryTemplate, {
+                        total: formatLocaleNumber(agents.length, locale),
+                        active: formatLocaleNumber(activeAgentsCount, locale),
+                      })}
               </span>
             </div>
 
@@ -305,7 +321,7 @@ export function CameraControlMenu({
                 className="inline-flex min-h-[2.75rem] w-full items-center justify-center gap-2 rounded-lg border border-grapefruit_pink-500/50 bg-grapefruit_pink-900/40 px-3 py-1.5 text-xs font-medium text-grapefruit_pink-200 transition-colors hover:bg-grapefruit_pink-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-grapefruit_pink-500/50 dark:bg-grapefruit_pink-100/30 dark:text-grapefruit_pink-500 dark:hover:bg-grapefruit_pink-100/50"
               >
                 <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3 w-3" />
-                <span>Hentikan Mode Tour</span>
+                <span>{t.floating.camera.stopTourButton}</span>
               </button>
             )}
           </div>
@@ -315,7 +331,7 @@ export function CameraControlMenu({
       {activePanel === "rack" && (
         <section
           id={rackPanelId}
-          aria-label="Panel Daftar Rak Server"
+          aria-label={t.floating.camera.rackPanelAriaLabel}
           className="absolute bottom-full left-0 z-20 mb-2 w-[min(21rem,calc(100vw-2rem))] rounded-xl border border-dark_teal-900 bg-mint_cream-900/95 p-3.5 shadow-lg backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/95"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-dark_teal-900 pb-2 dark:border-dark_teal-400">
@@ -324,15 +340,15 @@ export function CameraControlMenu({
                 icon={DASHBOARD_ICONS.server}
                 className="h-3.5 w-3.5 text-strong_cyan-200 dark:text-strong_cyan-500"
               />
-              <span>Rak Server</span>
+              <span>{t.floating.camera.rackPanelTitle}</span>
               <span className="rounded-md bg-strong_cyan-900 px-1.5 py-0.5 text-[0.7rem] font-medium text-dark_teal-300 dark:bg-dark_teal-300 dark:text-dark_teal-900">
-                {folders.length}
+                {formatLocaleNumber(folders.length, locale)}
               </span>
             </div>
             <button
               type="button"
               onClick={onClosePanel}
-              aria-label="Tutup panel Rak Server"
+              aria-label={t.floating.camera.closeRackPanelAriaLabel}
               className="inline-flex min-h-[2.75rem] min-w-[2.75rem] items-center justify-center rounded-lg text-dark_teal-500 hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
             >
               <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3.5 w-3.5" />
@@ -347,10 +363,10 @@ export function CameraControlMenu({
               />
               <p>
                 {isDisconnected
-                  ? "Koneksi runtime terputus. Daftar rak server tidak tersedia hingga mount host tersambung kembali."
+                  ? t.floating.camera.rackDisconnected
                   : isWaitingConnection
-                    ? "Sedang memuat daftar folder kerja dari layanan runtime backend."
-                    : "Belum ada folder rak server yang terdeteksi pada workspace aktif."}
+                    ? t.floating.camera.rackWaiting
+                    : t.floating.camera.rackEmpty}
               </p>
             </div>
           ) : (
@@ -371,7 +387,7 @@ export function CameraControlMenu({
                   <div className="flex shrink-0 items-center gap-1.5">
                     {folder.manualActivityActive && (
                       <span className="rounded-md border border-royal_gold-300/60 bg-royal_gold-900 px-1.5 py-0.5 text-[0.65rem] font-semibold text-royal_gold-100 dark:border-royal_gold-500/50 dark:bg-royal_gold-100/60 dark:text-royal_gold-500">
-                        Manual
+                        {t.common.states.manual}
                       </span>
                     )}
                     <FontAwesomeIcon
@@ -400,8 +416,8 @@ export function CameraControlMenu({
           <button
             type="button"
             onClick={onStopCameraMode}
-            aria-label="Hentikan mode pelacakan atau tur kamera"
-            title="Hentikan mode kamera"
+            aria-label={t.floating.camera.stopCameraModeAriaLabel}
+            title={t.floating.camera.stopCameraModeTitle}
             className="inline-flex min-h-[2.75rem] min-w-[2.75rem] shrink-0 items-center justify-center rounded-lg text-dark_teal-500 hover:bg-strong_cyan-900 hover:text-dark_teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:text-dark_teal-800 dark:hover:bg-dark_teal-300 dark:hover:text-mint_cream-500"
           >
             <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3 w-3" />
@@ -423,7 +439,7 @@ export function CameraControlMenu({
           }`}
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.followAgent} className="h-4 w-4 shrink-0" />
-          <span>Follow Agent</span>
+          <span>{t.floating.camera.followButton}</span>
         </button>
 
         <button
@@ -440,7 +456,7 @@ export function CameraControlMenu({
           }`}
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.tour} className="h-4 w-4 shrink-0" />
-          <span>Tour</span>
+          <span>{t.floating.camera.tourButton}</span>
         </button>
 
         <button
@@ -456,7 +472,7 @@ export function CameraControlMenu({
           }`}
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.server} className="h-4 w-4 shrink-0" />
-          <span>Rak Server</span>
+          <span>{t.floating.camera.rackButton}</span>
         </button>
       </div>
     </div>

@@ -78,7 +78,7 @@ const SQLITE_IN_CHUNK_SIZE = 500;
 const MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024;
 const MAX_SNAPSHOT_RETRIES = 2;
 const FALLBACK_CACHE_TTL_MS = 1000;
-const SNAPSHOT_TEMP_PREFIX = path.join(os.tmpdir(), "newagy-dash-sqlite-");
+const SNAPSHOT_TEMP_PREFIX = path.join(os.tmpdir(), "agy-visual-office-sqlite-");
 
 const summaryCache = new Map<string, SummaryCacheEntry<Map<string, ConversationSummaryRecord>>>();
 const childIdsCache = new Map<string, SummaryCacheEntry<Map<string, string[]>>>();

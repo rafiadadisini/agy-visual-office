@@ -1,7 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useLocale } from "@/components/LocaleProvider";
 import { formatNumberId } from "@/components/monitoring/runtimeViewUtils";
+import { formatTemplate } from "@/lib/i18n";
 
 /**
  * Mendefinisikan hasil pemotongan daftar item untuk satu halaman pagination yang aman.
@@ -65,38 +67,46 @@ export function MonitoringPagination({
   itemLabel,
   onPageChange,
 }: Readonly<MonitoringPaginationProps>): ReactNode {
+  const { locale, t } = useLocale();
+  const paginationText = t.monitoring.pagination;
+
   if (totalPages <= 1) {
     return null;
   }
 
   return (
     <nav
-      aria-label={`Navigasi halaman ${itemLabel}`}
+      aria-label={formatTemplate(paginationText.navAriaTemplate, { itemLabel })}
       className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 px-4 py-3 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90"
     >
       <p className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-        Halaman {formatNumberId(currentPage)} dari {formatNumberId(totalPages)} (menampilkan{" "}
-        {formatNumberId(startIndex)}-{formatNumberId(endIndex)} dari {formatNumberId(totalItems)}{" "}
-        {itemLabel})
+        {formatTemplate(paginationText.summaryTemplate, {
+          current: formatNumberId(currentPage, locale),
+          total: formatNumberId(totalPages, locale),
+          start: formatNumberId(startIndex, locale),
+          end: formatNumberId(endIndex, locale),
+          count: formatNumberId(totalItems, locale),
+          itemLabel,
+        })}
       </p>
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() => onPageChange(currentPage - 1)}
           disabled={currentPage <= 1}
-          aria-label={`Halaman sebelumnya untuk ${itemLabel}`}
+          aria-label={formatTemplate(paginationText.prevAriaTemplate, { itemLabel })}
           className={PAGINATION_BUTTON_CLASS}
         >
-          Sebelumnya
+          {paginationText.prevLabel}
         </button>
         <button
           type="button"
           onClick={() => onPageChange(currentPage + 1)}
           disabled={currentPage >= totalPages}
-          aria-label={`Halaman berikutnya untuk ${itemLabel}`}
+          aria-label={formatTemplate(paginationText.nextAriaTemplate, { itemLabel })}
           className={PAGINATION_BUTTON_CLASS}
         >
-          Berikutnya
+          {paginationText.nextLabel}
         </button>
       </div>
     </nav>

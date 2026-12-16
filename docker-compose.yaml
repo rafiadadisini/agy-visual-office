@@ -1,15 +1,19 @@
-# Mengonfigurasi layanan kontainer Newagy Dashboard dengan hardening keamanan dan mount host read-only
+# Mengonfigurasi layanan kontainer AGY Visual Office dengan hardening keamanan dan mount host read-only
 services:
-  newagy-dash:
-    image: newagy-dash-newagy-dash:latest
+  agy-visual-office:
+    image: agy-visual-office:latest
     build:
       context: .
       dockerfile: Dockerfile
       args:
-        APP_UID: ${APP_UID:-1002}
-        APP_GID: ${APP_GID:-1002}
-    container_name: newagy-dash
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+    container_name: agy-visual-office
     restart: unless-stopped
+    # Memuat file konfigurasi lingkungan opsional tanpa menghentikan proses jika file belum tersedia
+    env_file:
+      - path: ./.env
+        required: false
     # Menyerahkan penanganan PID 1 sepenuhnya ke tini pada Dockerfile untuk menghindari double init
     stop_grace_period: 15s
     cpus: "4"
@@ -21,20 +25,27 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=${APP_UID:-1002},gid=${APP_GID:-1002},mode=0700
-      - /app/.next/cache:rw,noexec,nosuid,size=64m,uid=${APP_UID:-1002},gid=${APP_GID:-1002},mode=0755
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=${APP_UID:-1000},gid=${APP_GID:-1000},mode=0700
+      - /app/.next/cache:rw,noexec,nosuid,nodev,size=64m,uid=${APP_UID:-1000},gid=${APP_GID:-1000},mode=0755
+    # Mengatur binding alamat IP layanan ke 127.0.0.1 (localhost-only) secara default dan menganjurkan pemakaian 0.0.0.0 hanya di belakang reverse proxy HTTPS apabila layanan diakses dari jaringan eksternal
     ports:
-      - "0.0.0.0:8888:8888"
-    # Mount root workspace dan runtime dipertahankan read-only untuk pemindaian folder kerja dinamis serta file SQLite WAL/SHM
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8888}:8888"
+    # Mempertahankan mount root workspace dan runtime dalam mode read-only untuk pemindaian folder kerja dinamis serta file SQLite WAL/SHM
     volumes:
-      - ${HOST_WORKSPACE_PATH:-/home/agentdisini/newagy-studio}:/host/newagy-studio:ro
-      - ${HOST_RUNTIME_PATH:-/home/agentdisini/.gemini/antigravity-cli}:/host/antigravity-cli:ro
+      - ${HOST_WORKSPACE_PATH:-./workspace}:/host/workspace:ro
+      - ${HOST_RUNTIME_PATH:-./.gemini/antigravity-cli}:/host/antigravity-cli:ro
     environment:
       - NODE_ENV=production
       - PORT=8888
       - HOSTNAME=0.0.0.0
-      - WORKSPACE_MOUNT_PATH=/host/newagy-studio
-      - RUNTIME_MOUNT_PATH=/host/antigravity-cli
+      - WORKSPACE_MOUNT_PATH=${WORKSPACE_MOUNT_PATH:-/host/workspace}
+      - RUNTIME_MOUNT_PATH=${RUNTIME_MOUNT_PATH:-/host/antigravity-cli}
+      - APP_TIMEZONE=${APP_TIMEZONE:-}
+      - AUTH_ENABLED=${AUTH_ENABLED:-true}
+      - AUTH_USERNAME=${AUTH_USERNAME:-admin}
+      - AUTH_PASSWORD_HASH=${AUTH_PASSWORD_HASH:-}
+      - AUTH_SECRET=${AUTH_SECRET:-}
+      - TRUST_PROXY=${TRUST_PROXY:-false}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8888/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s

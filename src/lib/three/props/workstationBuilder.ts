@@ -10,6 +10,7 @@ import {
   getSharedCylinderGeometry,
   getSharedStandardMaterial,
 } from "@/lib/three/sharedAssets";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import {
   createDeskKeyboard,
   createDeskMouseSet,
@@ -53,8 +54,11 @@ export function createWorkstation(
   powerLedMaterial: THREE.MeshStandardMaterial;
   mouseParts: WorkstationMouseParts;
 } {
-  const unit = new THREE.Group();
-  unit.name = `Meja Kerja [${item.tierLabel}] - ${item.agentId}`;
+  const unit = tagBlueprintObject(new THREE.Group(), {
+    key: "workstation",
+    tier: item.tier,
+    agentId: item.agentId,
+  });
   unit.position.set(item.slot.x, FLOOR_SURFACE_Y, item.slot.z);
   unit.rotation.y = item.facingSouth ? Math.PI : 0;
   unit.scale.set(item.unitScale, 1, item.unitScale);

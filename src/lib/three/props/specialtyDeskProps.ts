@@ -8,6 +8,7 @@ import {
   DESK_SURFACE_Y,
   makeSharedDeskMat,
 } from "@/lib/three/props/deskPropHelpers";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import {
   getSharedCylinderGeometry,
   getSharedSphereGeometry,
@@ -697,8 +698,10 @@ export function createSpecialtyDeskProps(
   deskZ: number,
   deskWidth: number,
 ): THREE.Group {
-  const props = new THREE.Group();
-  props.name = `Properti Spesial (${agentId})`;
+  const props = tagBlueprintObject(new THREE.Group(), {
+    key: "specialtyDeskProps",
+    agentId,
+  });
 
   const rx = Math.max(0.68, deskWidth / 2 - 0.24);
   const lx = -deskWidth / 2 + 0.24;

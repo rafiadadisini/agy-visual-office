@@ -7,10 +7,7 @@ import { ProgressView } from "@/components/monitoring/ProgressView";
  */
 export default function ProgressPage(): ReactNode {
   return (
-    <SubPageShell
-      title="Progress"
-      subtitle="Pemantauan kemajuan pengerjaan project aktif di workspace newagy-studio."
-    >
+    <SubPageShell pageKey="progress">
       <ProgressView />
     </SubPageShell>
   );

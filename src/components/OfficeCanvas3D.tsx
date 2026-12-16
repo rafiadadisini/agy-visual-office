@@ -2,8 +2,11 @@
 
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { useLocale } from "@/components/LocaleProvider";
 import { RuntimeStatusState } from "@/components/RuntimeStatusState";
 import { useTheme } from "@/components/ThemeProvider";
+import { formatLocaleTimestamp } from "@/components/localeFormat";
+import type { I18nDictionary, Locale } from "@/lib/i18n";
 import type { RuntimeSnapshot } from "@/lib/runtime/types";
 import {
   createOfficeSceneController,
@@ -36,7 +39,11 @@ export interface OfficeCanvas3DProps {
 /**
  * Memetakan data agent, folder kerja, live wallboard, dan subagent sementara dari snapshot runtime ke format input engine Three.js.
  */
-function mapSnapshotToSceneInputs(snapshot: RuntimeSnapshot | null): {
+function mapSnapshotToSceneInputs(
+  snapshot: RuntimeSnapshot | null,
+  locale: Locale,
+  t: I18nDictionary,
+): {
   agents: OfficeAgentInput[];
   folders: OfficeServerFolderInput[];
   wallboard: OfficeWallboardData;
@@ -52,7 +59,12 @@ function mapSnapshotToSceneInputs(snapshot: RuntimeSnapshot | null): {
         activeAgents: 0,
         totalAgents: 0,
         connectionStatus: snapshot?.connection.status ?? "disconnected",
-        generatedAtWib: snapshot?.generatedAtWib ?? "Terputus",
+        generatedAtLabel: formatLocaleTimestamp(
+          snapshot?.generatedAt,
+          locale,
+          snapshot?.timezone,
+          t.homepage.canvasDisconnectedFallback,
+        ),
         activeWorks: [],
         activeChecklist: null,
         pendingFeedbackActive: false,
@@ -85,7 +97,6 @@ function mapSnapshotToSceneInputs(snapshot: RuntimeSnapshot | null): {
     manualActivityActive: folder.manualActivityActive,
     lastActivitySource: folder.lastActivitySource,
     lastActivitySummary: folder.lastActivitySummary,
-    updatedAtWib: folder.updatedAtWib,
   }));
 
   const ephemeralSubagents: OfficeEphemeralSubagentInput[] = snapshot.ephemeralSubagents.map(
@@ -105,7 +116,7 @@ function mapSnapshotToSceneInputs(snapshot: RuntimeSnapshot | null): {
     .filter((agent) => agent.status === "active")
     .map((agent) => ({
       agentName: agent.nickname?.trim() || agent.name,
-      activity: agent.currentActivity?.trim() || "Sedang bekerja",
+      activity: agent.currentActivity?.trim() || t.homepage.canvasWorkingFallback,
     }));
 
   const manualActivityFolders = snapshot.workspaceFolders
@@ -117,7 +128,7 @@ function mapSnapshotToSceneInputs(snapshot: RuntimeSnapshot | null): {
     activeAgents: snapshot.telemetry.activeAgents,
     totalAgents: snapshot.telemetry.totalAgents,
     connectionStatus: snapshot.connection.status,
-    generatedAtWib: snapshot.generatedAtWib,
+    generatedAtLabel: formatLocaleTimestamp(snapshot.generatedAt, locale, snapshot.timezone, "-"),
     activeWorks,
     activeChecklist: snapshot.activeChecklist,
     pendingFeedbackActive: snapshot.pendingFeedback.active,
@@ -135,6 +146,7 @@ function resolveCanvasStatusNotice(
   snapshot: RuntimeSnapshot | null,
   isLoading: boolean,
   streamError: string | null,
+  t: I18nDictionary,
 ): {
   variant: "waiting" | "empty" | "error";
   title: string;
@@ -144,8 +156,8 @@ function resolveCanvasStatusNotice(
   if (isLoading && !snapshot) {
     return {
       variant: "waiting",
-      title: "Menghubungkan ke Runtime",
-      description: "Memuat data agent dan folder kerja asli dari backend secara real-time.",
+      title: t.homepage.status.connectingTitle,
+      description: t.homepage.status.connectingDescription,
       compact: true,
     };
   }
@@ -153,10 +165,8 @@ function resolveCanvasStatusNotice(
   if (snapshot?.connection.status === "disconnected") {
     return {
       variant: "error",
-      title: "Koneksi Runtime Terputus",
-      description:
-        snapshot.connection.message ||
-        "Mount workspace dan runtime Antigravity tidak terdeteksi. Tidak ada avatar atau rak server dummy yang dirender.",
+      title: t.homepage.status.disconnectedTitle,
+      description: snapshot.connection.message || t.homepage.status.disconnectedDescriptionFallback,
       compact: false,
     };
   }
@@ -164,7 +174,7 @@ function resolveCanvasStatusNotice(
   if (streamError && !snapshot) {
     return {
       variant: "error",
-      title: "Gagal Terhubung ke Backend Runtime",
+      title: t.homepage.status.backendErrorTitle,
       description: streamError,
       compact: false,
     };
@@ -173,10 +183,8 @@ function resolveCanvasStatusNotice(
   if (snapshot?.connection.status === "empty") {
     return {
       variant: "empty",
-      title: "Belum Ada Data Operasional",
-      description:
-        snapshot.connection.message ||
-        "Workspace terhubung, namun belum ditemukan agent maupun folder kerja aktif pada runtime.",
+      title: t.homepage.status.emptyTitle,
+      description: snapshot.connection.message || t.homepage.status.emptyDescriptionFallback,
       compact: true,
     };
   }
@@ -184,7 +192,7 @@ function resolveCanvasStatusNotice(
   if (streamError && snapshot) {
     return {
       variant: "error",
-      title: "Aliran SSE Terputus Sementara",
+      title: t.homepage.status.sseInterruptedTitle,
       description: streamError,
       compact: true,
     };
@@ -208,6 +216,7 @@ export function OfficeCanvas3D({
   onSelectServerRack,
 }: Readonly<OfficeCanvas3DProps>): ReactNode {
   const { theme } = useTheme();
+  const { locale, t } = useLocale();
   const [webglError, setWebglError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -219,8 +228,11 @@ export function OfficeCanvas3D({
   const onSelectAgentRef = useRef(onSelectAgent);
   const onSelectServerRackRef = useRef(onSelectServerRack);
   const latestSnapshotRef = useRef(snapshot);
+  const latestLocaleRef = useRef(locale);
+  const latestDictionaryRef = useRef(t);
   const appliedThemeRef = useRef<SceneThemeMode | null>(null);
   const lastSyncedSnapshotRef = useRef<typeof snapshot | undefined>(undefined);
+  const lastSyncedLocaleRef = useRef<Locale | undefined>(undefined);
 
   useEffect(() => {
     onControllerReadyRef.current = onControllerReady;
@@ -251,6 +263,11 @@ export function OfficeCanvas3D({
   }, [snapshot]);
 
   useEffect(() => {
+    latestLocaleRef.current = locale;
+    latestDictionaryRef.current = t;
+  }, [locale, t]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) {
       return;
@@ -265,6 +282,7 @@ export function OfficeCanvas3D({
     try {
       controller = createOfficeSceneController(container, {
         theme: initialTheme,
+        locale: latestLocaleRef.current,
         onTargetAgentChange: (agentId) => {
           onTargetAgentChangeRef.current(agentId);
         },
@@ -287,10 +305,7 @@ export function OfficeCanvas3D({
         },
       });
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Perangkat atau browser Anda tidak mendukung rendering WebGL 3D.";
+      const message = error instanceof Error ? error.message : "";
       queueMicrotask(() => {
         if (isActive) {
           setWebglError(message);
@@ -306,7 +321,12 @@ export function OfficeCanvas3D({
     appliedThemeRef.current = initialTheme;
     onControllerReadyRef.current(controller);
 
-    const initialInputs = mapSnapshotToSceneInputs(latestSnapshotRef.current);
+    const initialLocale = latestLocaleRef.current;
+    const initialInputs = mapSnapshotToSceneInputs(
+      latestSnapshotRef.current,
+      initialLocale,
+      latestDictionaryRef.current,
+    );
     controller.syncData(
       initialInputs.agents,
       initialInputs.folders,
@@ -314,6 +334,7 @@ export function OfficeCanvas3D({
       initialInputs.ephemeralSubagents,
     );
     lastSyncedSnapshotRef.current = latestSnapshotRef.current;
+    lastSyncedLocaleRef.current = initialLocale;
 
     return () => {
       isActive = false;
@@ -322,6 +343,7 @@ export function OfficeCanvas3D({
       controllerRef.current = null;
       appliedThemeRef.current = null;
       lastSyncedSnapshotRef.current = undefined;
+      lastSyncedLocaleRef.current = undefined;
     };
   }, []);
 
@@ -335,36 +357,47 @@ export function OfficeCanvas3D({
 
   useEffect(() => {
     const controller = controllerRef.current;
-    if (!controller || lastSyncedSnapshotRef.current === snapshot) {
+    const localeChanged = lastSyncedLocaleRef.current !== locale;
+    const snapshotChanged = lastSyncedSnapshotRef.current !== snapshot;
+    if (!controller || (!localeChanged && !snapshotChanged)) {
       return;
     }
+    if (localeChanged) {
+      controller.setLocale(locale);
+    }
     lastSyncedSnapshotRef.current = snapshot;
-    const { agents, folders, wallboard, ephemeralSubagents } = mapSnapshotToSceneInputs(snapshot);
+    lastSyncedLocaleRef.current = locale;
+    const { agents, folders, wallboard, ephemeralSubagents } = mapSnapshotToSceneInputs(
+      snapshot,
+      locale,
+      t,
+    );
     controller.syncData(agents, folders, wallboard, ephemeralSubagents);
-  }, [snapshot]);
+  }, [snapshot, locale, t]);
 
-  const statusNotice = webglError
-    ? {
-        variant: "error" as const,
-        title: "WebGL Tidak Tersedia",
-        description: webglError,
-        compact: false,
-      }
-    : contextLost
+  const statusNotice =
+    webglError !== null
       ? {
           variant: "error" as const,
-          title: "Konteks WebGL Terputus",
-          description:
-            "Browser menghentikan sementara konteks grafis 3D. Menunggu pemulihan otomatis atau muat ulang halaman.",
+          title: t.homepage.status.webglUnavailableTitle,
+          description: webglError || t.homepage.status.webglUnavailableFallback,
           compact: false,
         }
-      : resolveCanvasStatusNotice(snapshot, isLoading, streamError);
+      : contextLost
+        ? {
+            variant: "error" as const,
+            title: t.homepage.status.webglLostTitle,
+            description: t.homepage.status.webglLostDescription,
+            compact: false,
+          }
+        : resolveCanvasStatusNotice(snapshot, isLoading, streamError, t);
 
   return (
     <div className="relative h-full w-full overflow-hidden">
       <div
         ref={containerRef}
-        aria-label="Kanvas visualisasi 3D kantor newagy-studio"
+        data-office-canvas="true"
+        aria-label={t.homepage.canvasAriaLabel}
         className="h-full w-full touch-none select-none cursor-grab active:cursor-grabbing"
       />
 

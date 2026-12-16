@@ -7,10 +7,7 @@ import { TokenUsageView } from "@/components/monitoring/TokenUsageView";
  */
 export default function TokenUsagePage(): ReactNode {
   return (
-    <SubPageShell
-      title="Token Usage"
-      subtitle="Pemantauan statistik penggunaan token workspace newagy-studio secara real-time."
-    >
+    <SubPageShell pageKey="tokenUsage">
       <TokenUsageView />
     </SubPageShell>
   );

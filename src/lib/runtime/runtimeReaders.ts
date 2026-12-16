@@ -8,7 +8,6 @@ import {
 } from "./conversationSummaryReader";
 import {
   directoryExists,
-  formatWibTimestamp,
   isRealPathInsideRoot,
   toIsoTimestamp,
 } from "./format";
@@ -95,10 +94,10 @@ let observationGeneration = 0;
 export interface ObservedAgentActivity {
   isActive: boolean;
   isStrictlyRunning?: boolean;
+  discoveredRole?: string | null;
   healthState: AgentHealthState;
   activityKind: AgentActivityKind;
   lastActiveAt: string | null;
-  lastActiveAtWib: string | null;
   currentActivity: string | null;
   fullError: string | null;
   activeInteraction: AgentInteraction | null;
@@ -223,15 +222,6 @@ function parseJsonObject<T>(rawContent: string): T | null {
   } catch {
     return null;
   }
-}
-
-/**
- * Mengonversi stempel waktu ISO menjadi format WIB atau null apabila nilai kosong atau tidak valid.
- */
-function toWibOrNull(value: string | null): string | null {
-  if (!value) return null;
-  const formatted = formatWibTimestamp(value);
-  return formatted === "-" ? null : formatted;
 }
 
 /**
@@ -675,8 +665,8 @@ function mergeAgentActivity(
 
   agentActivities.set(agentId, {
     ...winner,
+    discoveredRole: winner.discoveredRole ?? fallback.discoveredRole ?? null,
     lastActiveAt: latestActiveAt,
-    lastActiveAtWib: toWibOrNull(latestActiveAt),
     undeliveredCount: combinedUndelivered,
     activeInteraction:
       winner.isActive && !fallback.isActive ? winner.activeInteraction : latestInteraction,
@@ -850,10 +840,10 @@ async function evaluateSubagentRecord(
     activity: {
       isActive,
       isStrictlyRunning,
+      discoveredRole: record.role ? redactSensitiveText(record.role) : null,
       healthState,
       activityKind: isActive ? detail.activityKind : "idle",
       lastActiveAt: updatedIso,
-      lastActiveAtWib: toWibOrNull(updatedIso),
       currentActivity: isActive ? detail.currentActivity : null,
       fullError: healthState === "error" ? extractFullError(lines) : null,
       activeInteraction,
@@ -943,10 +933,10 @@ async function readCoordinatorActivity(
     mergeAgentActivity(agentActivities, "coordinator-agent", {
       isActive,
       isStrictlyRunning,
+      discoveredRole: null,
       healthState,
       activityKind: isActive ? detail.activityKind : "idle",
       lastActiveAt: updatedIso,
-      lastActiveAtWib: toWibOrNull(updatedIso),
       currentActivity: isActive ? detail.currentActivity : null,
       fullError: healthState === "error" ? extractFullError(lines) : null,
       activeInteraction,
@@ -1121,7 +1111,6 @@ async function readBrainTranscript(
         : 0;
       tokenSeries.push({
         timestamp: iso,
-        timestampWib: formatWibTimestamp(iso),
         model: lineModel ?? lastValidModelInTranscript ?? "",
         conversationId: brainId,
         parentConversationId,
@@ -1155,7 +1144,6 @@ async function readBrainTranscript(
     logEntries.push({
       id: `${brainId}-${line.step_index ?? "na"}-${logBaseIndex + idx}`,
       timestamp: logLastIso,
-      timestampWib: formatWibTimestamp(logLastIso),
       level: resolveLogLevel(line),
       source: toOptionalString(line.source) ?? "RUNTIME",
       agentId,
@@ -1197,7 +1185,6 @@ async function readBrainTranscript(
     totalSteps,
     percentage,
     updatedAt: lastTimestampIso,
-    updatedAtWib: formatWibTimestamp(lastTimestampIso),
     source: `brain/${brainId.slice(0, 8)}`,
   });
 
@@ -1695,7 +1682,6 @@ async function readHistoryEntries(
         title: redactSensitiveText(displayTitle).slice(0, 140),
         status: itemType === "slash_command" ? "command" : "recorded",
         updatedAt: iso,
-        updatedAtWib: iso ? formatWibTimestamp(iso) : "-",
         source: workspaceName,
       };
     });
@@ -1786,7 +1772,7 @@ async function collectRuntimeObservation(
       activeChecklist: null,
       activeTaskTitle: null,
       delegationTree: [],
-      pendingFeedback: { active: false, reason: null, updatedAtWib: null },
+      pendingFeedback: { active: false, reason: null, updatedAt: null },
     };
   }
 
@@ -2114,9 +2100,9 @@ async function collectRuntimeObservation(
     ? {
         active: true,
         reason: feedbackWinner.reason,
-        updatedAtWib: formatWibTimestamp(feedbackWinner.timestampIso),
+        updatedAt: feedbackWinner.timestampIso,
       }
-    : { active: false, reason: null, updatedAtWib: null };
+    : { active: false, reason: null, updatedAt: null };
 
   applyWaitingCoordinatorState(
     agentActivities,

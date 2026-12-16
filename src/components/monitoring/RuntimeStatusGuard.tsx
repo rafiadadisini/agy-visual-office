@@ -1,4 +1,7 @@
+"use client";
+
 import type { ReactNode } from "react";
+import { useLocale } from "@/components/LocaleProvider";
 import { RuntimeStatusState } from "@/components/RuntimeStatusState";
 import type { RuntimeSnapshot } from "@/lib/runtime/types";
 
@@ -10,12 +13,12 @@ export interface RuntimeStatusGuardProps {
   isLoading: boolean;
   streamError: string | null;
   isEmpty: boolean;
-  waitingTitle: string;
-  waitingDescription: string;
-  errorTitle: string;
-  errorFallbackDescription: string;
-  emptyTitle: string;
-  emptyDescription: string;
+  waitingTitle?: string;
+  waitingDescription?: string;
+  errorTitle?: string;
+  errorFallbackDescription?: string;
+  emptyTitle?: string;
+  emptyDescription?: string;
   emptyHeader?: ReactNode;
   children?: ReactNode;
 }
@@ -52,12 +55,14 @@ export function RuntimeStatusGuard({
   emptyHeader,
   children,
 }: Readonly<RuntimeStatusGuardProps>): ReactNode {
+  const { t } = useLocale();
+
   if (isLoading && !snapshot) {
     return (
       <RuntimeStatusState
         variant="waiting"
-        title={waitingTitle}
-        description={waitingDescription}
+        title={waitingTitle ?? t.monitoring.statusBadge.waiting}
+        description={waitingDescription ?? t.monitoring.metaBar.loadingNote}
       />
     );
   }
@@ -66,8 +71,12 @@ export function RuntimeStatusGuard({
     return (
       <RuntimeStatusState
         variant="error"
-        title={errorTitle}
-        description={resolveErrorDescription(snapshot, streamError, errorFallbackDescription)}
+        title={errorTitle ?? t.monitoring.statusBadge.error}
+        description={resolveErrorDescription(
+          snapshot,
+          streamError,
+          errorFallbackDescription ?? t.runtime.networkFetchError,
+        )}
       />
     );
   }
@@ -78,8 +87,8 @@ export function RuntimeStatusGuard({
         {emptyHeader}
         <RuntimeStatusState
           variant="empty"
-          title={emptyTitle}
-          description={emptyDescription}
+          title={emptyTitle ?? t.monitoring.statusBadge.empty}
+          description={emptyDescription ?? t.monitoring.metaBar.unavailableNote}
         />
       </>
     );

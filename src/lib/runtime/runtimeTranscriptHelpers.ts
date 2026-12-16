@@ -1,5 +1,5 @@
 import path from "node:path";
-import { formatWibTimestamp, toIsoTimestamp } from "./format";
+import { toIsoTimestamp } from "./format";
 import type {
   ActiveChecklist,
   AgentActivityKind,
@@ -687,8 +687,6 @@ export function extractLatestInteraction(
     if (!parsedLineIso && !isLastLine) continue;
 
     const lineIso = parsedLineIso ?? fallbackIso;
-    const formattedWib = formatWibTimestamp(lineIso);
-    const timestampWib = formattedWib === "-" ? null : formattedWib;
     const ageMs = Math.max(0, nowMs - toEpochMs(lineIso));
     if (ageMs > INTERACTION_ACTIVE_WINDOW_MS) return null;
 
@@ -725,7 +723,6 @@ export function extractLatestInteraction(
             MAX_INTERACTION_SUMMARY_CHARS,
           ),
           timestamp: lineIso,
-          timestampWib,
         };
       }
 
@@ -752,7 +749,6 @@ export function extractLatestInteraction(
           MAX_INTERACTION_SUMMARY_CHARS,
         ),
         timestamp: lineIso,
-        timestampWib,
       };
     }
   }

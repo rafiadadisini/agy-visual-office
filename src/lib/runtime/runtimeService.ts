@@ -1,12 +1,18 @@
-import { readAgentDefinitions } from "./agentDefinitions";
-import { formatWibTimestamp, getRuntimeMountPath, getWorkspaceMountPath } from "./format";
+import {
+  buildObservedAgentDefinitions,
+  readAgentDefinitionsWithMeta,
+} from "./agentDefinitions";
+import { getRuntimeMountPath, getWorkspaceMountPath } from "./format";
+import { getRuntimeConfig } from "./runtimeConfig";
 import { readRuntimeObservation } from "./runtimeReaders";
+import { getConfiguredTimeZone } from "./timezone";
 import {
   buildModelTokenBreakdown,
   calculateCacheHitRatio,
   calculateTotalTokens,
 } from "./tokenMetrics";
 import type {
+  PendingFeedbackState,
   RuntimeAgent,
   RuntimeConnection,
   RuntimeEphemeralSubagent,
@@ -17,29 +23,23 @@ import type {
 import { readWorkspaceActivities } from "./workspaceActivityReader";
 import { readWorkspaceFolders } from "./workspaceFolders";
 
-const WORKFLOW_STAGE_ORDER: WorkflowStageId[] = [
-  "prompt",
-  "delegation",
-  "orchestration",
-  "execution",
-  "reporting",
-  "delivery",
-  "memory",
+const ACTIVE_STAGE_ORDER: WorkflowStageId[] = [
+  "active",
+  "delegating",
+  "waiting_input",
+  "error",
 ];
 
 const WORKFLOW_STAGE_LABELS: Record<WorkflowStageId, string> = {
-  idle: "Tidak ada siklus aktif",
-  prompt: "Menerima Prompt Pengguna",
-  delegation: "Delegasi ke Orkestrator & Pengawas",
-  orchestration: "Orkestrasi & Pembagian Tugas",
-  execution: "Eksekusi oleh Agent Spesialis",
-  reporting: "Pelaporan Hasil ke Orkestrator",
-  delivery: "Penyampaian Hasil ke Pengguna",
-  memory: "Penyimpanan Wiki-Memory",
+  idle: "Idle",
+  active: "Active",
+  delegating: "Delegating",
+  waiting_input: "Waiting Input",
+  error: "Error",
 };
 
 /**
- * Membentuk objek WorkflowCycleState lengkap dari pengenal tahap siklus aktif.
+ * Membentuk objek WorkflowCycleState lengkap dari pengenal fase aktivitas generik.
  */
 function buildWorkflowCycleState(stage: WorkflowStageId): WorkflowCycleState {
   if (stage === "idle") {
@@ -51,97 +51,76 @@ function buildWorkflowCycleState(stage: WorkflowStageId): WorkflowCycleState {
       completedStages: [],
     };
   }
-  const index = WORKFLOW_STAGE_ORDER.indexOf(stage);
+  const index = ACTIVE_STAGE_ORDER.indexOf(stage);
   return {
     active: true,
     currentStage: stage,
     stageNumber: index + 1,
     stageLabel: WORKFLOW_STAGE_LABELS[stage],
-    completedStages: WORKFLOW_STAGE_ORDER.slice(0, index),
+    completedStages: stage === "delegating" ? ["active"] : [],
   };
 }
 
 /**
- * Menentukan pengenal tahap siklus alur kerja aktif berdasarkan status runtime agent dan subagent efemeral.
+ * Menentukan fase aktivitas generik berdasarkan kondisi aktual agent, subagent efemeral, dan status menunggu input.
  */
 function resolveActiveWorkflowStage(
   agents: RuntimeAgent[],
   ephemeralSubagents: RuntimeEphemeralSubagent[],
+  pendingFeedback?: PendingFeedbackState | null,
+  nowMs: number = Date.now(),
+  activeWindowMs: number = getRuntimeConfig().activeWindowMs,
 ): WorkflowStageId {
   const activeAgents = agents.filter((agent) => agent.status === "active");
-  if (activeAgents.length === 0 && ephemeralSubagents.length === 0) return "idle";
+  const hasRecentErrorAgent = agents.some((agent) => {
+    if (agent.healthState !== "error" || !agent.lastActiveAt) return false;
+    const lastActiveMs = Date.parse(agent.lastActiveAt);
+    return Number.isFinite(lastActiveMs) && Math.max(0, nowMs - lastActiveMs) <= activeWindowMs;
+  });
 
-  const coordinator = activeAgents.find((a) => a.tier === "utama" || a.id === "coordinator-agent");
-  const orchestrator = activeAgents.find(
-    (a) => a.tier === "orkestrator" || a.id === "orkestrator-agent",
-  );
-  const supervisor = activeAgents.find((a) => a.tier === "pengawas" || a.id === "pengawas-agent");
-  const memoryActive = activeAgents.filter((a) => a.tier === "otomatis" || a.id.includes("memory"));
-  const specialistsActive = activeAgents.filter((a) => a.tier === "spesialis");
-  const ephemeralSpecialists = ephemeralSubagents.filter(
-    (s) =>
-      !s.agentType.includes("memory") &&
-      s.agentType !== "orkestrator-agent" &&
-      s.agentType !== "pengawas-agent",
-  );
-
-  if (memoryActive.length > 0 && specialistsActive.length === 0 && ephemeralSpecialists.length === 0) {
-    return "memory";
+  if (
+    activeAgents.some((agent) => agent.healthState === "error") ||
+    ephemeralSubagents.some((sub) => sub.healthState === "error") ||
+    hasRecentErrorAgent
+  ) {
+    return "error";
   }
 
-  if (specialistsActive.length > 0 || ephemeralSpecialists.length > 0) {
-    const allReporting =
-      ephemeralSpecialists.length === 0 &&
-      specialistsActive.length > 0 &&
-      specialistsActive.every(
-        (s) =>
-          s.activeInteraction?.kind === "message" &&
-          (!orchestrator || s.activeInteraction.targetAgentId === orchestrator.id),
-      );
-    return allReporting ? "reporting" : "execution";
+  if (pendingFeedback?.active === true) {
+    return "waiting_input";
   }
 
   if (
-    orchestrator &&
-    (orchestrator.activeInteraction?.kind === "message" ||
-      (Boolean(coordinator?.currentActivity?.includes("Menunggu hasil")) &&
-        orchestrator.activityKind !== "orchestrating" &&
-        coordinator !== undefined &&
-        coordinator.undeliveredCount > 0))
+    ephemeralSubagents.length > 0 ||
+    activeAgents.length > 1 ||
+    activeAgents.some(
+      (agent) =>
+        agent.activeInteraction?.kind === "delegation" || agent.activityKind === "orchestrating",
+    )
   ) {
-    return "reporting";
+    return "delegating";
   }
 
-  if (orchestrator) return "orchestration";
-
-  if (
-    supervisor ||
-    coordinator?.activityKind === "orchestrating" ||
-    coordinator?.activeInteraction?.kind === "delegation" ||
-    Boolean(coordinator?.currentActivity?.includes("Menunggu hasil"))
-  ) {
-    return "delegation";
+  if (activeAgents.length > 0) {
+    return "active";
   }
 
-  if (
-    coordinator &&
-    (Boolean(coordinator.currentActivity?.includes("Menunggu jawaban pengguna")) ||
-      coordinator.undeliveredCount > 0)
-  ) {
-    return "delivery";
-  }
-
-  return "prompt";
+  return "idle";
 }
 
 /**
- * Menentukan status siklus alur kerja agent tahap 0 hingga 7 sesuai Pasal 1 AGENTS.md secara faktual.
+ * Menentukan status fase aktivitas workspace secara faktual dari agent, subagent efemeral, dan permintaan feedback.
  */
 export function resolveWorkflowCycleState(
   agents: RuntimeAgent[],
   ephemeralSubagents: RuntimeEphemeralSubagent[],
+  pendingFeedback?: PendingFeedbackState | null,
+  nowMs: number = Date.now(),
+  activeWindowMs: number = getRuntimeConfig().activeWindowMs,
 ): WorkflowCycleState {
-  return buildWorkflowCycleState(resolveActiveWorkflowStage(agents, ephemeralSubagents));
+  return buildWorkflowCycleState(
+    resolveActiveWorkflowStage(agents, ephemeralSubagents, pendingFeedback, nowMs, activeWindowMs),
+  );
 }
 
 /**
@@ -193,19 +172,29 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
   const workspacePath = getWorkspaceMountPath();
   const runtimePath = getRuntimeMountPath();
 
-  const [folderResult, definitions] = await Promise.all([
+  const [folderResult, definitionMeta] = await Promise.all([
     readWorkspaceFolders(workspacePath),
-    readAgentDefinitions(workspacePath),
+    readAgentDefinitionsWithMeta(workspacePath),
   ]);
   const workspaceFolderNames = folderResult.folders.map((folder) => folder.name);
-  const permanentAgentIds = definitions.map((def) => def.id);
-  const agentNameMap = new Map<string, string>(definitions.map((def) => [def.id, def.name]));
+  const permanentAgentIds = definitionMeta.hasDirectoryDefinitions
+    ? definitionMeta.definitions.map((def) => def.id)
+    : [];
+  const agentNameMap = new Map<string, string>(
+    definitionMeta.definitions.map((def) => [def.id, def.name]),
+  );
+  if (!definitionMeta.hasDirectoryDefinitions && !agentNameMap.has("coordinator-agent")) {
+    agentNameMap.set("coordinator-agent", "Main Agent");
+  }
   const observation = await readRuntimeObservation(
     runtimePath,
     workspaceFolderNames,
     permanentAgentIds,
     agentNameMap,
   );
+  const definitions = definitionMeta.hasDirectoryDefinitions
+    ? definitionMeta.definitions
+    : buildObservedAgentDefinitions(observation, definitionMeta.definitions);
 
   const agents: RuntimeAgent[] = definitions.map((def) => {
     const observed = observation.agentActivities.get(def.id);
@@ -221,7 +210,6 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
       healthState: observed?.healthState ?? "normal",
       activityKind: isActive ? (observed?.activityKind ?? "thinking") : "idle",
       lastActiveAt,
-      lastActiveAtWib: observed?.lastActiveAtWib ?? null,
       currentActivity: isActive ? (observed?.currentActivity ?? null) : null,
       fullError: observed?.fullError ?? null,
       activeInteraction: observed?.activeInteraction ?? null,
@@ -296,7 +284,13 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
     now,
     observation.workspaceToolEvents,
   );
-  const workflowCycle = resolveWorkflowCycleState(agents, observation.ephemeralSubagents);
+  const workflowCycle = resolveWorkflowCycleState(
+    agents,
+    observation.ephemeralSubagents,
+    observation.pendingFeedback,
+    now.getTime(),
+    getRuntimeConfig().activeWindowMs,
+  );
 
   const hasAnyData =
     enrichment.folders.length > 0 ||
@@ -312,7 +306,7 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
 
   return {
     generatedAt: now.toISOString(),
-    generatedAtWib: formatWibTimestamp(now),
+    timezone: getConfiguredTimeZone(),
     connection,
     workspaceFolders: enrichment.folders,
     agents,

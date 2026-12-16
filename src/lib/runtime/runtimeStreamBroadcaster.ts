@@ -24,6 +24,7 @@ interface SseSubscriber {
   closed: boolean;
   slowDrops: number;
   onCleanup: () => void;
+  validateSession?: () => Promise<boolean>;
 }
 
 const subscribers = new Map<number, SseSubscriber>();
@@ -109,6 +110,27 @@ function enqueueToSubscriber(subscriber: SseSubscriber, bytes: Uint8Array): void
 }
 
 /**
+ * Memeriksa ulang keabsahan sesi seluruh subscriber aktif secara paralel dan menutup koneksi subscriber yang sesinya tidak lagi sah.
+ */
+async function pruneInvalidSessionSubscribers(): Promise<void> {
+  const activeSubscribers = Array.from(subscribers.values());
+  await Promise.all(
+    activeSubscribers.map(async (subscriber) => {
+      if (subscriber.closed || !subscriber.validateSession) return;
+      let isValid = false;
+      try {
+        isValid = await subscriber.validateSession();
+      } catch {
+        isValid = false;
+      }
+      if (!isValid && !subscriber.closed) {
+        removeSubscriber(subscriber, true);
+      }
+    }),
+  );
+}
+
+/**
  * Menyiarkan potongan byte UTF-8 yang sama ke seluruh subscriber aktif saat ini.
  */
 function broadcastBytes(bytes: Uint8Array): void {
@@ -118,7 +140,7 @@ function broadcastBytes(bytes: Uint8Array): void {
 }
 
 /**
- * Memicu satu siklus pengambilan snapshot dan penyiaran terpusat dengan coalescing inFlight dan pendingPush.
+ * Memicu satu siklus pengambilan snapshot dan penyiaran terpusat dengan validasi ulang sesi sebelum mengirim payload.
  */
 async function triggerBroadcast(): Promise<void> {
   if (subscribers.size === 0) return;
@@ -129,12 +151,16 @@ async function triggerBroadcast(): Promise<void> {
 
   inFlight = true;
   try {
+    await pruneInvalidSessionSubscribers();
+    if (subscribers.size === 0) return;
     const snapshot = await getRuntimeSnapshot();
+    await pruneInvalidSessionSubscribers();
     if (subscribers.size === 0) return;
     const encoded = encodeSseEvent("snapshot", snapshot);
     latestSnapshotBytes = encoded;
     broadcastBytes(encoded);
   } catch {
+    await pruneInvalidSessionSubscribers();
     if (subscribers.size > 0) {
       broadcastBytes(encodeSseEvent("error", { message: "Gagal membaca snapshot runtime." }));
     }
@@ -144,6 +170,17 @@ async function triggerBroadcast(): Promise<void> {
       pendingPush = false;
       void triggerBroadcast();
     }
+  }
+}
+
+/**
+ * Memvalidasi ulang sesi seluruh subscriber aktif sebelum mengirim sinyal keepalive heartbeat berkala.
+ */
+async function sendHeartbeat(): Promise<void> {
+  if (subscribers.size === 0) return;
+  await pruneInvalidSessionSubscribers();
+  if (subscribers.size > 0) {
+    broadcastBytes(KEEPALIVE_BYTES);
   }
 }
 
@@ -229,9 +266,7 @@ function startBroadcasterResources(): void {
   }, streamIntervalMs);
 
   heartbeatTimer = setInterval(() => {
-    if (subscribers.size > 0) {
-      broadcastBytes(KEEPALIVE_BYTES);
-    }
+    void sendHeartbeat();
   }, HEARTBEAT_INTERVAL_MS);
 }
 
@@ -285,6 +320,7 @@ export function hasRuntimeStreamCapacity(): boolean {
 export function subscribeRuntimeStream(
   controller: ReadableStreamDefaultController<Uint8Array>,
   onCleanup: () => void = () => {},
+  validateSession?: () => Promise<boolean>,
 ): (() => void) | null {
   if (subscribers.size >= MAX_CONCURRENT_SSE_CONNECTIONS) {
     return null;
@@ -296,6 +332,7 @@ export function subscribeRuntimeStream(
     closed: false,
     slowDrops: 0,
     onCleanup,
+    validateSession,
   };
 
   subscribers.set(subscriber.id, subscriber);

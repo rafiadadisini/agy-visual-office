@@ -3,15 +3,18 @@
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { RuntimeMetaBar } from "@/components/monitoring/RuntimeMetaBar";
 import { RuntimeStatusGuard } from "@/components/monitoring/RuntimeStatusGuard";
 import { TokenUsageChart } from "@/components/monitoring/TokenUsageChart";
 import {
+  formatLocalTimestamp,
   formatNumberId,
   formatPercentageId,
-  formatTimestampWib,
 } from "@/components/monitoring/runtimeViewUtils";
+import { formatTemplate } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
+import { getDateKeyInTimeZone } from "@/lib/runtime/timezone";
 import {
   buildModelTokenBreakdown,
   calculateCacheHitRatio,
@@ -23,19 +26,6 @@ import { useRuntimeStream } from "@/lib/runtime/useRuntimeStream";
 type TokenScopeFilter = "active" | "today" | "all";
 
 const EMPTY_TOKEN_SERIES: readonly TokenUsagePoint[] = [];
-
-const WIB_DATE_ONLY_FORMATTER = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Asia/Jakarta",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-const SCOPE_OPTIONS: readonly { value: TokenScopeFilter; label: string }[] = [
-  { value: "active", label: "Sesi Aktif" },
-  { value: "today", label: "Hari Ini (WIB)" },
-  { value: "all", label: "Semua Sesi Terbaca" },
-];
 
 const SCOPE_BUTTON_ACTIVE_CLASS =
   "border-dark_teal-500 bg-dark_teal-500 text-mint_cream-900 dark:border-strong_cyan-500 dark:bg-strong_cyan-500 dark:text-dark_teal-100";
@@ -52,42 +42,49 @@ function getScopeButtonClass(isActive: boolean): string {
 }
 
 /**
- * Mengekstrak kunci tanggal YYYY-MM-DD pada zona waktu Asia/Jakarta dari nilai tanggal atau string ISO.
+ * Memeriksa apakah sebuah titik data token tercatat pada tanggal hari ini menurut zona waktu aktif.
  */
-function getWibDateKey(value: Date | string): string | null {
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : WIB_DATE_ONLY_FORMATTER.format(date);
-}
-
-/**
- * Memeriksa apakah sebuah titik data token tercatat pada tanggal hari ini menurut zona waktu WIB.
- */
-function isPointInWibToday(point: TokenUsagePoint, todayWibKey: string): boolean {
-  const pointDateKey = getWibDateKey(point.timestamp);
-  if (pointDateKey !== null) {
-    return pointDateKey === todayWibKey;
+function isPointInToday(
+  point: TokenUsagePoint,
+  todayKey: string,
+  timeZoneOverride?: string | null,
+): boolean {
+  if (!todayKey) {
+    return false;
   }
-  return point.timestampWib.startsWith(todayWibKey);
+  return getDateKeyInTimeZone(point.timestamp, timeZoneOverride) === todayKey;
 }
 
 /**
  * Merender tampilan pemantauan Token Usage real-time dengan filter cakupan sesi, rincian metrik konsisten, grafik Apache ECharts, dan tabel sampel.
  */
 export function TokenUsageView(): ReactNode {
+  const { locale, t } = useLocale();
+  const tu = t.monitoring.tokenUsage;
   const { snapshot, isLoading, streamError } = useRuntimeStream();
   const [manualScope, setManualScope] = useState<TokenScopeFilter | null>(null);
 
+  const scopeOptions = useMemo<{ value: TokenScopeFilter; label: string }[]>(
+    () => [
+      { value: "active", label: tu.scopes.active },
+      { value: "today", label: tu.scopes.today },
+      { value: "all", label: tu.scopes.all },
+    ],
+    [tu.scopes],
+  );
+
+  const timeZone = snapshot?.timezone ?? null;
   const series = snapshot?.tokenUsage.series ?? EMPTY_TOKEN_SERIES;
   const activeSessionId = snapshot?.tokenUsage.activeSessionId ?? null;
   const activeSessionTitle = snapshot?.tokenUsage.activeSessionTitle ?? null;
   const activeConversationCount = snapshot?.tokenUsage.activeConversationCount ?? 0;
-  const todayWibKey = getWibDateKey(new Date()) ?? "";
+  const todayKey = getDateKeyInTimeZone(new Date(), timeZone) ?? "";
 
   const scopedSeriesMap = useMemo(() => {
     const active = series.filter((point) => point.activeSession === true);
-    const today = series.filter((point) => isPointInWibToday(point, todayWibKey));
+    const today = series.filter((point) => isPointInToday(point, todayKey, timeZone));
     return { active, today, all: series };
-  }, [series, todayWibKey]);
+  }, [series, todayKey, timeZone]);
 
   const effectiveScope: TokenScopeFilter = useMemo(() => {
     if (manualScope !== null) {
@@ -150,21 +147,24 @@ export function TokenUsageView(): ReactNode {
       all: scopedSeriesMap.all.length,
     };
     const activeLabel =
-      activeSessionTitle ?? (activeSessionId ? `Sesi ${activeSessionId}` : "Tidak ada sesi aktif");
-    const fallbackScopeLabel = effectiveScope === "today" ? "Hari Ini (WIB)" : "Semua Sesi Terbaca";
+      activeSessionTitle ??
+      (activeSessionId
+        ? formatTemplate(tu.sessionIdTemplate, { id: activeSessionId })
+        : tu.noActiveSession);
+    const fallbackScopeLabel = effectiveScope === "today" ? tu.scopes.today : tu.scopes.all;
 
     return (
       <section
-        aria-label="Filter cakupan penggunaan token"
+        aria-label={tu.filterAriaLabel}
         className="flex flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-dark_teal-500 dark:text-dark_teal-800">
               <FontAwesomeIcon icon={DASHBOARD_ICONS.filter} className="h-3 w-3" />
-              <span>Cakupan:</span>
+              <span>{tu.scopeLabel}</span>
             </span>
-            {SCOPE_OPTIONS.map((option) => {
+            {scopeOptions.map((option) => {
               const isSelected = effectiveScope === option.value;
               return (
                 <button
@@ -174,7 +174,7 @@ export function TokenUsageView(): ReactNode {
                   onClick={() => setManualScope(option.value)}
                   className={getScopeButtonClass(isSelected)}
                 >
-                  {option.label} ({formatNumberId(scopeCounts[option.value])})
+                  {option.label} ({formatNumberId(scopeCounts[option.value], locale)})
                 </button>
               );
             })}
@@ -192,7 +192,9 @@ export function TokenUsageView(): ReactNode {
               <span className="max-w-[16rem] truncate">{activeLabel}</span>
             </span>
             <span className="rounded-md border border-dark_teal-900 bg-mint_cream-800 px-2 py-1 font-mono text-[0.7rem] dark:border-dark_teal-400 dark:bg-dark_teal-300">
-              {formatNumberId(activeConversationCount)} percakapan aktif
+              {formatTemplate(tu.activeConversationsTemplate, {
+                count: formatNumberId(activeConversationCount, locale),
+              })}
             </span>
           </div>
         </div>
@@ -203,8 +205,7 @@ export function TokenUsageView(): ReactNode {
             aria-live="polite"
             className="rounded-lg border border-royal_gold-300/60 bg-royal_gold-900/70 px-3 py-2 text-xs text-royal_gold-100 dark:border-royal_gold-500/40 dark:bg-royal_gold-100/40 dark:text-royal_gold-500"
           >
-            Tidak ada sesi aktif saat ini. Sesuai Zero Dummy Policy, tampilan otomatis beralih ke
-            cakupan &quot;{fallbackScopeLabel}&quot; berdasarkan data aktual yang terekam.
+            {formatTemplate(tu.autoFallbackNoticeTemplate, { scope: fallbackScopeLabel })}
           </p>
         )}
       </section>
@@ -217,13 +218,11 @@ export function TokenUsageView(): ReactNode {
   const renderTokenContent = (): ReactNode => {
     if (filteredSeries.length === 0) {
       const emptyTitle =
-        effectiveScope === "active"
-          ? "Tidak Ada Data pada Sesi Aktif"
-          : "Tidak Ada Data Token Hari Ini (WIB)";
+        effectiveScope === "active" ? tu.emptyScopeActiveTitle : tu.emptyScopeTodayTitle;
       const emptyDescription =
         effectiveScope === "active"
-          ? "Tidak ada sesi aktif saat ini pada runtime workspace (Zero Dummy Policy). Pilih cakupan Hari Ini (WIB) atau Semua Sesi Terbaca untuk meninjau data terekam."
-          : "Belum ada pemakaian token yang tercatat pada tanggal hari ini menurut zona waktu WIB.";
+          ? tu.emptyScopeActiveDescription
+          : tu.emptyScopeTodayDescription;
 
       return (
         <>
@@ -246,7 +245,7 @@ export function TokenUsageView(): ReactNode {
                   onClick={() => setManualScope("today")}
                   className={getScopeButtonClass(false)}
                 >
-                  Lihat Hari Ini (WIB)
+                  {tu.viewTodayButton}
                 </button>
               )}
               <button
@@ -254,7 +253,7 @@ export function TokenUsageView(): ReactNode {
                 onClick={() => setManualScope("all")}
                 className={getScopeButtonClass(false)}
               >
-                Lihat Semua Sesi Terbaca
+                {tu.viewAllSessionsButton}
               </button>
             </div>
           </section>
@@ -269,39 +268,41 @@ export function TokenUsageView(): ReactNode {
 
     const summaryCards = [
       {
-        label: "Total Token",
-        value: formatNumberId(totals.totalTokens),
-        note: `${formatNumberId(filteredSeries.length)} sampel terfilter`,
+        label: tu.cards.totalTokens,
+        value: formatNumberId(totals.totalTokens, locale),
+        note: formatTemplate(tu.cards.totalNoteTemplate, {
+          count: formatNumberId(filteredSeries.length, locale),
+        }),
         icon: DASHBOARD_ICONS.coins,
       },
       {
-        label: "Input",
-        value: formatNumberId(totals.inputTokens),
-        note: "Token masukan prompt",
+        label: tu.cards.input,
+        value: formatNumberId(totals.inputTokens, locale),
+        note: tu.cards.inputNote,
         icon: DASHBOARD_ICONS.chart,
       },
       {
-        label: "Cache Read",
-        value: formatNumberId(totals.cacheReadTokens),
-        note: "Token pembacaan cache",
+        label: tu.cards.cacheRead,
+        value: formatNumberId(totals.cacheReadTokens, locale),
+        note: tu.cards.cacheReadNote,
         icon: DASHBOARD_ICONS.runtimeChip,
       },
       {
-        label: "Output",
-        value: formatNumberId(totals.outputTokens),
-        note: "Token keluaran model",
+        label: tu.cards.output,
+        value: formatNumberId(totals.outputTokens, locale),
+        note: tu.cards.outputNote,
         icon: DASHBOARD_ICONS.telemetryWave,
       },
       {
-        label: "Cache Hit Ratio",
-        value: formatPercentageId(totals.cacheHitRatio),
-        note: "Rasio pembacaan cache",
+        label: tu.cards.cacheHitRatio,
+        value: formatPercentageId(totals.cacheHitRatio, locale),
+        note: tu.cards.cacheHitRatioNote,
         icon: DASHBOARD_ICONS.activeBolt,
       },
       {
-        label: "Model Terdeteksi",
-        value: formatNumberId(detectedModels.length),
-        note: detectedModels.length > 0 ? detectedModels.join(", ") : "Tidak tercatat",
+        label: tu.cards.detectedModels,
+        value: formatNumberId(detectedModels.length, locale),
+        note: detectedModels.length > 0 ? detectedModels.join(", ") : tu.cards.noModelsRecorded,
         icon: DASHBOARD_ICONS.agent,
       },
     ] as const;
@@ -311,7 +312,7 @@ export function TokenUsageView(): ReactNode {
         {renderScopeFilterBar()}
 
         <section
-          aria-label="Ringkasan metrik penggunaan token"
+          aria-label={tu.summaryAriaLabel}
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
         >
           {summaryCards.map((card) => (
@@ -339,51 +340,53 @@ export function TokenUsageView(): ReactNode {
           ))}
         </section>
 
-        <TokenUsageChart series={filteredSeries} />
+        <TokenUsageChart series={filteredSeries} timeZone={timeZone} />
 
         {filteredModelBreakdown.length > 0 && (
           <section
-            aria-label="Perbandingan penggunaan token per model"
+            aria-label={tu.modelBreakdown.sectionAriaLabel}
             className="flex w-full flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-dark_teal-100 dark:text-mint_cream-500 sm:text-base">
-                Perbandingan Penggunaan per Model
+                {tu.modelBreakdown.title}
               </h2>
               <span className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-                {formatNumberId(filteredModelBreakdown.length)} model aktual
+                {formatTemplate(tu.modelBreakdown.countTemplate, {
+                  count: formatNumberId(filteredModelBreakdown.length, locale),
+                })}
               </span>
             </div>
 
             <div
               tabIndex={0}
               role="region"
-              aria-label="Tabel perbandingan penggunaan token per model"
+              aria-label={tu.modelBreakdown.tableAriaLabel}
               className="overflow-x-auto rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500"
             >
               <table className="w-full min-w-[44rem] border-collapse text-left text-xs sm:text-sm">
                 <thead>
                   <tr className="border-b border-dark_teal-900 text-dark_teal-500 dark:border-dark_teal-400 dark:text-dark_teal-800">
                     <th scope="col" className="py-2 pr-4 font-semibold">
-                      Model
+                      {tu.modelBreakdown.colModel}
                     </th>
                     <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                      Panggilan
+                      {tu.modelBreakdown.colCalls}
                     </th>
                     <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                      Input
+                      {tu.modelBreakdown.colInput}
                     </th>
                     <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                      Cache Read
+                      {tu.modelBreakdown.colCacheRead}
                     </th>
                     <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                      Output
+                      {tu.modelBreakdown.colOutput}
                     </th>
                     <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                      Total Token
+                      {tu.modelBreakdown.colTotalTokens}
                     </th>
                     <th scope="col" className="py-2 text-right font-semibold">
-                      Cache Hit Ratio
+                      {tu.modelBreakdown.colCacheHitRatio}
                     </th>
                   </tr>
                 </thead>
@@ -394,19 +397,19 @@ export function TokenUsageView(): ReactNode {
                         {item.model}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(item.calls)}
+                        {formatNumberId(item.calls, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(item.inputTokens)}
+                        {formatNumberId(item.inputTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(item.cacheReadTokens)}
+                        {formatNumberId(item.cacheReadTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(item.outputTokens)}
+                        {formatNumberId(item.outputTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right font-semibold tabular-nums">
-                        {formatNumberId(item.totalTokens)}
+                        {formatNumberId(item.totalTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 text-right tabular-nums">
                         <span
@@ -416,7 +419,7 @@ export function TokenUsageView(): ReactNode {
                               : "border-strong_cyan-400/50 bg-strong_cyan-900 text-strong_cyan-100 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/60 dark:text-strong_cyan-600"
                           }`}
                         >
-                          {formatPercentageId(item.cacheHitRatio)}
+                          {formatPercentageId(item.cacheHitRatio, locale)}
                         </span>
                       </td>
                     </tr>
@@ -428,51 +431,53 @@ export function TokenUsageView(): ReactNode {
         )}
 
         <section
-          aria-label="Daftar sampel penggunaan token terbaru"
+          aria-label={tu.recentSamples.sectionAriaLabel}
           className="flex w-full flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90 sm:p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-dark_teal-100 dark:text-mint_cream-500 sm:text-base">
-              Sampel Penggunaan Token Terbaru
+              {tu.recentSamples.title}
             </h2>
             <span className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-              Menampilkan {formatNumberId(recentPoints.length)} dari{" "}
-              {formatNumberId(filteredSeries.length)} entri
+              {formatTemplate(tu.recentSamples.countTemplate, {
+                shown: formatNumberId(recentPoints.length, locale),
+                total: formatNumberId(filteredSeries.length, locale),
+              })}
             </span>
           </div>
 
           <div
             tabIndex={0}
             role="region"
-            aria-label="Tabel sampel penggunaan token terbaru"
+            aria-label={tu.recentSamples.tableAriaLabel}
             className="overflow-x-auto rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500"
           >
             <table className="w-full min-w-[48rem] border-collapse text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-dark_teal-900 text-dark_teal-500 dark:border-dark_teal-400 dark:text-dark_teal-800">
                   <th scope="col" className="py-2 pr-4 font-semibold">
-                    Waktu (WIB)
+                    {tu.recentSamples.colTime}
                   </th>
                   <th scope="col" className="py-2 pr-4 font-semibold">
-                    Agent
+                    {tu.recentSamples.colAgent}
                   </th>
                   <th scope="col" className="py-2 pr-4 font-semibold">
-                    Model
+                    {tu.recentSamples.colModel}
                   </th>
                   <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                    Input
+                    {tu.recentSamples.colInput}
                   </th>
                   <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                    Cache Read
+                    {tu.recentSamples.colCacheRead}
                   </th>
                   <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                    Output
+                    {tu.recentSamples.colOutput}
                   </th>
                   <th scope="col" className="py-2 pr-4 text-right font-semibold">
-                    Total Token
+                    {tu.recentSamples.colTotalTokens}
                   </th>
                   <th scope="col" className="py-2 text-right font-semibold">
-                    Cache Hit Ratio
+                    {tu.recentSamples.colCacheHitRatio}
                   </th>
                 </tr>
               </thead>
@@ -487,9 +492,12 @@ export function TokenUsageView(): ReactNode {
                     point.inputTokens,
                     point.cacheReadTokens,
                   );
-                  const timestampText =
-                    point.timestampWib?.trim() ||
-                    formatTimestampWib(point.timestamp, "Waktu tidak tersedia");
+                  const timestampText = formatLocalTimestamp(
+                    point.timestamp,
+                    timeZone,
+                    tu.recentSamples.timeUnavailable,
+                    locale,
+                  );
 
                   return (
                     <tr
@@ -506,16 +514,16 @@ export function TokenUsageView(): ReactNode {
                         {point.model}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(point.inputTokens)}
+                        {formatNumberId(point.inputTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(point.cacheReadTokens)}
+                        {formatNumberId(point.cacheReadTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right tabular-nums">
-                        {formatNumberId(point.outputTokens)}
+                        {formatNumberId(point.outputTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 pr-4 text-right font-semibold tabular-nums">
-                        {formatNumberId(rowTotalTokens)}
+                        {formatNumberId(rowTotalTokens, locale)}
                       </td>
                       <td className="whitespace-nowrap py-2.5 text-right tabular-nums">
                         <span
@@ -525,7 +533,7 @@ export function TokenUsageView(): ReactNode {
                               : "border-strong_cyan-400/50 bg-strong_cyan-900 text-strong_cyan-100 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/60 dark:text-strong_cyan-600"
                           }`}
                         >
-                          {formatPercentageId(rowCacheHitRatio)}
+                          {formatPercentageId(rowCacheHitRatio, locale)}
                         </span>
                       </td>
                     </tr>
@@ -552,15 +560,12 @@ export function TokenUsageView(): ReactNode {
         isLoading={isLoading}
         streamError={streamError}
         isEmpty={!snapshot?.tokenUsage.available || series.length === 0}
-        waitingTitle="Memuat Data Token Usage"
-        waitingDescription="Sistem sedang membaca seri data penggunaan token aktual dari transkrip runtime workspace."
-        errorTitle="Koneksi Runtime Token Usage Terputus"
-        errorFallbackDescription="Backend tidak dapat mengakses data runtime saat ini."
-        emptyTitle="Belum Ada Data Token Usage"
-        emptyDescription={
-          snapshot?.tokenUsage.note ??
-          "Belum ditemukan rekaman penggunaan token pada transkrip runtime workspace."
-        }
+        waitingTitle={tu.waitingTitle}
+        waitingDescription={tu.waitingDescription}
+        errorTitle={tu.errorTitle}
+        errorFallbackDescription={tu.errorFallbackDescription}
+        emptyTitle={tu.emptyTitle}
+        emptyDescription={snapshot?.tokenUsage.note ?? tu.emptyDescriptionFallback}
       >
         {renderTokenContent()}
       </RuntimeStatusGuard>

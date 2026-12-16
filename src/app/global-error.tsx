@@ -1,10 +1,17 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import {
+  DEFAULT_LOCALE,
+  getDictionary,
+  isSupportedLocale,
+  type Locale,
+} from "@/lib/i18n";
 import "./globals.css";
 
-const THEME_STORAGE_KEY = "newagy-dash-theme";
+const THEME_STORAGE_KEY = "agy-visual-office-theme";
+const LOCALE_STORAGE_KEY = "agy-visual-office-locale";
 
 /**
  * Mendefinisikan properti batas error global Next.js beserta fungsi pemulihan reset.
@@ -33,14 +40,49 @@ function syncFallbackDocumentTheme(): void {
 }
 
 /**
- * Merender kerangka HTML mandiri saat terjadi error fatal pada root layout tanpa bergantung pada ThemeProvider.
+ * Mendaftarkan listener perubahan penyimpanan lokal bahasa secara mandiri untuk batas error global.
+ */
+function subscribeFallbackLocale(onStoreChange: () => void): () => void {
+  window.addEventListener("storage", onStoreChange);
+  return () => window.removeEventListener("storage", onStoreChange);
+}
+
+/**
+ * Membaca preferensi bahasa tersimpan dari localStorage secara aman dengan fallback Bahasa Inggris default.
+ */
+function getFallbackClientLocale(): Locale {
+  try {
+    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    return isSupportedLocale(stored) ? stored : DEFAULT_LOCALE;
+  } catch {
+    return DEFAULT_LOCALE;
+  }
+}
+
+/**
+ * Mengembalikan kode bahasa default sisi server untuk batas error global tanpa ketergantungan provider.
+ */
+function getFallbackServerLocale(): Locale {
+  return DEFAULT_LOCALE;
+}
+
+/**
+ * Merender kerangka HTML mandiri saat terjadi error fatal pada root layout tanpa bergantung pada ThemeProvider atau LocaleProvider.
  */
 export default function GlobalError({ error, reset }: Readonly<GlobalErrorProps>): ReactNode {
-  // Mencatat kesalahan fatal aplikasi ke konsol browser dan menyelaraskan tema dokumen secara mandiri.
+  const locale = useSyncExternalStore(
+    subscribeFallbackLocale,
+    getFallbackClientLocale,
+    getFallbackServerLocale,
+  );
+  const t = getDictionary(locale);
+
+  // Mencatat kesalahan fatal aplikasi ke konsol browser dan menyelaraskan tema serta atribut lang dokumen secara mandiri.
   useEffect(() => {
     syncFallbackDocumentTheme();
-    console.error("Terjadi kesalahan fatal pada root aplikasi dashboard:", error);
-  }, [error]);
+    document.documentElement.lang = locale;
+    console.error("Fatal error in dashboard root application:", error);
+  }, [error, locale]);
 
   // Memuat ulang seluruh halaman browser untuk memulihkan aplikasi dari kegagalan root layout.
   const handleFullReload = (): void => {
@@ -48,7 +90,7 @@ export default function GlobalError({ error, reset }: Readonly<GlobalErrorProps>
   };
 
   return (
-    <html lang="id" suppressHydrationWarning>
+    <html lang={locale} suppressHydrationWarning>
       <body className="flex min-h-dvh items-center justify-center bg-mint_cream-500 p-6 text-dark_teal-100 antialiased dark:bg-dark_teal-100 dark:text-mint_cream-500">
         <main className="w-full max-w-md">
           <section
@@ -60,15 +102,14 @@ export default function GlobalError({ error, reset }: Readonly<GlobalErrorProps>
               id="global-error-title"
               className="text-lg font-semibold text-grapefruit_pink-200 dark:text-grapefruit_pink-500"
             >
-              Aplikasi Mengalami Gangguan Fatal
+              {t.common.errorBoundary.globalTitle}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-dark_teal-400 dark:text-dark_teal-800">
-              Terjadi kesalahan tak terduga pada kerangka utama aplikasi. Silakan pulihkan
-              tampilan atau muat ulang halaman secara penuh.
+              {t.common.errorBoundary.globalDescription}
             </p>
             {error.digest && (
               <p className="mt-3 rounded-lg border border-dark_teal-900 bg-mint_cream-800 px-3 py-1.5 font-mono text-xs text-dark_teal-400 dark:border-dark_teal-400 dark:bg-dark_teal-300 dark:text-dark_teal-800">
-                Kode Referensi: {error.digest}
+                {t.common.errorBoundary.referenceCode}: {error.digest}
               </p>
             )}
             <div className="mt-5 flex flex-wrap justify-end gap-3">
@@ -77,14 +118,14 @@ export default function GlobalError({ error, reset }: Readonly<GlobalErrorProps>
                 onClick={reset}
                 className="inline-flex min-h-[2.75rem] items-center justify-center rounded-xl border border-dark_teal-900 bg-mint_cream-800 px-4 py-2 text-sm font-medium text-dark_teal-100 transition-colors hover:bg-strong_cyan-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-dark_teal-400 dark:bg-dark_teal-300 dark:text-mint_cream-500 dark:hover:bg-dark_teal-400"
               >
-                Coba Pulihkan
+                {t.common.actions.tryRecover}
               </button>
               <button
                 type="button"
                 onClick={handleFullReload}
                 className="inline-flex min-h-[2.75rem] items-center justify-center rounded-xl border border-dark_teal-500 bg-dark_teal-500 px-4 py-2 text-sm font-medium text-mint_cream-900 transition-colors hover:bg-dark_teal-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strong_cyan-500 dark:border-strong_cyan-500 dark:bg-strong_cyan-500 dark:text-dark_teal-100 dark:hover:bg-strong_cyan-400"
               >
-                Muat Ulang Penuh
+                {t.common.actions.fullReload}
               </button>
             </div>
           </section>

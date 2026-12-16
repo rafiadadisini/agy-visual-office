@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { DESK_SURFACE_Y, makeSharedDeskMat } from "@/lib/three/props/deskPropHelpers";
 import { createSpecialtyDeskProps } from "@/lib/three/props/specialtyDeskProps";
+import { tagBlueprintObject } from "@/lib/three/scene/blueprintNames";
 import {
   getSharedBoxGeometry,
   getSharedCylinderGeometry,
@@ -382,8 +383,7 @@ export function createWorkstationMonitor(
   darkMetalMat: THREE.MeshStandardMaterial,
   accentMat: THREE.MeshStandardMaterial | null,
 ): WorkstationMonitorParts {
-  const monitorGroup = new THREE.Group();
-  monitorGroup.name = "Monitor Workstation";
+  const monitorGroup = tagBlueprintObject(new THREE.Group(), { key: "workstationMonitor" });
 
   const bezelMat = makeSharedDeskMat(0x0f172a, 0.52, 0.25);
   const rearMat = makeSharedDeskMat(0x1e293b, 0.48, 0.32);
@@ -523,8 +523,7 @@ export function createDeskKeyboard(
   darkMetalMat: THREE.MeshStandardMaterial,
   propsCache: WorkstationPropsCache,
 ): THREE.Group {
-  const keyboard = new THREE.Group();
-  keyboard.name = "Keyboard Mekanikal Meja";
+  const keyboard = tagBlueprintObject(new THREE.Group(), { key: "deskKeyboard" });
   keyboard.position.set(DESK_KEYBOARD_LOCAL_X, DESK_SURFACE_Y, deskZ + DESK_INPUT_OFFSET_Z);
 
   // Memasang kaki penyangga belakang tipis untuk kemiringan ergonomis
@@ -603,8 +602,7 @@ export function createDeskMouseSet(
   deskZ: number,
   darkMetalMat: THREE.MeshStandardMaterial,
 ): WorkstationMouseParts {
-  const mouseSet = new THREE.Group();
-  mouseSet.name = "Set Mouse Meja";
+  const mouseSet = tagBlueprintObject(new THREE.Group(), { key: "deskMouseSet" });
 
   const restX = DESK_MOUSE_LOCAL_X;
   const restY = DESK_SURFACE_Y + 0.005;
@@ -686,8 +684,7 @@ export function createDeskNameplate(
   deskDepth: number,
   facingSouth: boolean,
 ): THREE.Group {
-  const nameplateGroup = new THREE.Group();
-  nameplateGroup.name = "Nameplate Meja";
+  const nameplateGroup = tagBlueprintObject(new THREE.Group(), { key: "deskNameplate" });
   nameplateGroup.position.set(
     -deskWidth / 2 + 0.34,
     DESK_SURFACE_Y,

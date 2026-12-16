@@ -1,19 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-const DEFAULT_WORKSPACE_PATH = "/host/newagy-studio";
+const DEFAULT_WORKSPACE_PATH = "/host/workspace";
 const DEFAULT_RUNTIME_PATH = "/host/antigravity-cli";
-
-const wibDateFormatter = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Asia/Jakarta",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
 
 /**
  * Mengembalikan path mount root workspace dari variabel lingkungan atau nilai default kontainer.
@@ -27,14 +16,6 @@ export function getWorkspaceMountPath(): string {
  */
 export function getRuntimeMountPath(): string {
   return process.env.RUNTIME_MOUNT_PATH?.trim() || DEFAULT_RUNTIME_PATH;
-}
-
-/**
- * Memformat objek tanggal, string ISO, atau epoch milidetik menjadi string Waktu Indonesia Barat (WIB).
- */
-export function formatWibTimestamp(value: Date | string | number): string {
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? "-" : `${wibDateFormatter.format(date)} WIB`;
 }
 
 /**

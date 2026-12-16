@@ -1,6 +1,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AREA_CAMERA_PRESETS, createAreas, setAreaSignsVisible } from "@/lib/three/area";
+import { DEFAULT_LOCALE, formatTemplate, getDictionary, type Locale } from "@/lib/i18n";
+import {
+  AREA_CAMERA_PRESETS,
+  createAreas,
+  setAreaSignsVisible,
+  updateAreaSignsLocale,
+} from "@/lib/three/area";
 import { type AvatarSystem, createAvatarSystem } from "@/lib/three/avatar";
 import { type BlueprintSystem, createBlueprintSystem } from "@/lib/three/blueprint";
 import { createDekorasi, type DekorasiSystem } from "@/lib/three/dekorasi";
@@ -43,6 +49,7 @@ export interface OfficeSceneController {
     ephemeralSubagents?: readonly OfficeEphemeralSubagentInput[],
   ) => void;
   setTheme: (theme: SceneThemeMode) => void;
+  setLocale: (locale: Locale) => void;
   focusArea: (area: OfficeAreaId) => void;
   zoomBy: (factor: number) => void;
   resetView: () => void;
@@ -63,6 +70,7 @@ export function createOfficeSceneController(
 ): OfficeSceneController {
   const scene = new THREE.Scene();
   const initialTheme: SceneThemeMode = options.theme ?? "light";
+  let currentLocale: Locale = options.locale ?? DEFAULT_LOCALE;
 
   const width = Math.max(container.clientWidth, 1);
   const height = Math.max(container.clientHeight, 1);
@@ -78,8 +86,9 @@ export function createOfficeSceneController(
       powerPreference: "low-power",
     });
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "WebGL tidak tersedia.";
-    throw new Error(`Gagal menginisialisasi renderer WebGL: ${detail}`);
+    const sceneErrors = getDictionary(currentLocale).scene3d.errors;
+    const detail = error instanceof Error ? error.message : sceneErrors.webglUnavailable;
+    throw new Error(formatTemplate(sceneErrors.webglInitFailedTemplate, { detail }));
   }
 
   let controls: OrbitControls | null = null;
@@ -182,10 +191,10 @@ export function createOfficeSceneController(
 
     const landscape = createLandscape(initialTheme);
     landscapeLighting = landscape.lighting;
-    areasGroup = createAreas();
-    propertiSystem = createPropertiSystem();
-    dekorasiSystem = createDekorasi();
-    avatarSystem = createAvatarSystem();
+    areasGroup = createAreas(currentLocale);
+    propertiSystem = createPropertiSystem(currentLocale);
+    dekorasiSystem = createDekorasi(currentLocale);
+    avatarSystem = createAvatarSystem(currentLocale);
     blueprintSystem = createBlueprintSystem();
 
     scene.add(landscape.group);
@@ -215,6 +224,7 @@ export function createOfficeSceneController(
         landscape.group,
       ],
       getBlueprintBasePlane: () => activeBlueprint.getBasePlane(),
+      initialLocale: currentLocale,
     });
 
     inputHandlers = createSceneInputHandlers({
@@ -401,6 +411,22 @@ export function createOfficeSceneController(
     };
 
     /**
+     * Memperbarui seluruh teks dan label 3D (wallboard, badge avatar, rak server, papan area, dan inspeksi Blueprint) sesuai kode bahasa aktif.
+     */
+    const setLocale = (locale: Locale): void => {
+      if (isDisposed || currentLocale === locale) {
+        return;
+      }
+      currentLocale = locale;
+      updateAreaSignsLocale(areasGroup, locale);
+      activeProperti.setLocale(locale);
+      dekorasiSystem?.setLocale(locale);
+      activeAvatar.setLocale(locale);
+      sceneRaycaster.setLocale(locale);
+      activeInputHandlers.refreshBlueprintInspection();
+    };
+
+    /**
      * Mengarahkan kamera dengan transisi halus menuju area kantor 3D tertentu.
      */
     const focusArea = (area: OfficeAreaId): void => {
@@ -499,6 +525,7 @@ export function createOfficeSceneController(
     return {
       syncData,
       setTheme,
+      setLocale,
       focusArea,
       zoomBy,
       resetView,

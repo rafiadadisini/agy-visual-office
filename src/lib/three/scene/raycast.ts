@@ -1,5 +1,10 @@
 import * as THREE from "three";
+import { DEFAULT_LOCALE, getDictionary, type Locale } from "@/lib/i18n";
 import { resolveBlueprintAreaName, worldToBlueprintCell } from "@/lib/three/blueprint";
+import {
+  formatBlueprintObjectMeta,
+  isBlueprintObjectMeta,
+} from "@/lib/three/scene/blueprintNames";
 import { IGNORED_OBJECT_NAMES } from "@/lib/three/scene/constants";
 import type { BlueprintInspectionData } from "@/lib/three/types";
 import { isObjectChainVisible } from "@/lib/three/utils";
@@ -13,11 +18,26 @@ export type NormalClickTarget =
   | null;
 
 /**
+ * Menyimpan detail hit raycasting terakhir untuk pembaruan label inspeksi blueprint saat bahasa berubah.
+ */
+export interface BlueprintInspectionHitResult {
+  data: BlueprintInspectionData;
+  point: THREE.Vector3;
+  targetObject: THREE.Object3D | null;
+}
+
+/**
  * Mendefinisikan antarmuka helper raycasting untuk inspeksi blueprint dan pemilihan objek klik normal.
  */
 export interface SceneRaycaster {
+  setLocale: (locale: Locale) => void;
   inspectBlueprintPointer: (
     event: PointerEvent,
+    isPinned: boolean,
+  ) => BlueprintInspectionHitResult | null;
+  resolveBlueprintHit: (
+    point: THREE.Vector3,
+    targetObject: THREE.Object3D | null,
     isPinned: boolean,
   ) => BlueprintInspectionData | null;
   pickNormalTarget: (event: PointerEvent) => NormalClickTarget;
@@ -55,17 +75,23 @@ export function isRaycastIgnored(target: THREE.Object3D): boolean {
 }
 
 /**
- * Menelusuri rantai induk objek 3D untuk mendapatkan nama objek bermakna atau fallback Lantai / Base.
+ * Menelusuri rantai induk objek 3D untuk mendapatkan nama objek terlokalisasi atau fallback lantai dasar.
  */
-export function resolveBlueprintObjectName(target: THREE.Object3D): string {
+export function resolveBlueprintObjectName(
+  target: THREE.Object3D,
+  locale: Locale = DEFAULT_LOCALE,
+): string {
   let current: THREE.Object3D | null = target;
   while (current) {
+    if (isBlueprintObjectMeta(current.userData?.blueprintObject)) {
+      return formatBlueprintObjectMeta(current.userData.blueprintObject, locale);
+    }
     if (current.name && !IGNORED_OBJECT_NAMES.has(current.name)) {
       return current.name;
     }
     current = current.parent;
   }
-  return "Lantai / Base";
+  return getDictionary(locale).scene3d.objects.floorBase;
 }
 
 /**
@@ -107,10 +133,46 @@ export function createSceneRaycaster(params: {
   camera: THREE.PerspectiveCamera;
   inspectableTargets: THREE.Object3D[];
   getBlueprintBasePlane: () => THREE.Mesh;
+  initialLocale?: Locale;
 }): SceneRaycaster {
   const { domElement, camera, inspectableTargets, getBlueprintBasePlane } = params;
+  let currentLocale: Locale = params.initialLocale ?? DEFAULT_LOCALE;
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
+
+  /**
+   * Memperbarui kode bahasa aktif yang digunakan untuk memetakan nama area dan objek blueprint.
+   */
+  const setLocale = (locale: Locale): void => {
+    currentLocale = locale;
+  };
+
+  /**
+   * Menyusun data inspeksi blueprint terlokalisasi dari titik tumbukan dunia dan objek target opsional.
+   */
+  const resolveBlueprintHit = (
+    point: THREE.Vector3,
+    targetObject: THREE.Object3D | null,
+    isPinned: boolean,
+  ): BlueprintInspectionData | null => {
+    const cell = worldToBlueprintCell(point.x, point.z);
+    if (!cell) {
+      return null;
+    }
+    return {
+      cellCode: cell.cellCode,
+      colIndex: cell.colIndex,
+      rowIndex: cell.rowIndex,
+      x: point.x,
+      y: point.y,
+      z: point.z,
+      areaName: resolveBlueprintAreaName(point.x, point.z, currentLocale),
+      objectName: targetObject
+        ? resolveBlueprintObjectName(targetObject, currentLocale)
+        : getDictionary(currentLocale).scene3d.objects.floorBase,
+      isPinned,
+    };
+  };
 
   /**
    * Menyiapkan raycaster dari posisi pointer terhadap kamera apabila elemen kanvas memiliki ukuran valid.
@@ -129,7 +191,7 @@ export function createSceneRaycaster(params: {
   const inspectBlueprintPointer = (
     event: PointerEvent,
     isPinned: boolean,
-  ): BlueprintInspectionData | null => {
+  ): BlueprintInspectionHitResult | null => {
     if (!prepareRayFromEvent(event)) {
       return null;
     }
@@ -143,18 +205,12 @@ export function createSceneRaycaster(params: {
     );
 
     if (primaryHit) {
-      const cell = worldToBlueprintCell(primaryHit.point.x, primaryHit.point.z);
-      if (cell) {
+      const data = resolveBlueprintHit(primaryHit.point, primaryHit.object, isPinned);
+      if (data) {
         return {
-          cellCode: cell.cellCode,
-          colIndex: cell.colIndex,
-          rowIndex: cell.rowIndex,
-          x: primaryHit.point.x,
-          y: primaryHit.point.y,
-          z: primaryHit.point.z,
-          areaName: resolveBlueprintAreaName(primaryHit.point.x, primaryHit.point.z),
-          objectName: resolveBlueprintObjectName(primaryHit.object),
-          isPinned,
+          data,
+          point: primaryHit.point.clone(),
+          targetObject: primaryHit.object,
         };
       }
     }
@@ -165,22 +221,14 @@ export function createSceneRaycaster(params: {
       return null;
     }
 
-    const cell = worldToBlueprintCell(baseHit.point.x, baseHit.point.z);
-    if (!cell) {
-      return null;
-    }
-
-    return {
-      cellCode: cell.cellCode,
-      colIndex: cell.colIndex,
-      rowIndex: cell.rowIndex,
-      x: baseHit.point.x,
-      y: baseHit.point.y,
-      z: baseHit.point.z,
-      areaName: resolveBlueprintAreaName(baseHit.point.x, baseHit.point.z),
-      objectName: "Lantai / Base",
-      isPinned,
-    };
+    const data = resolveBlueprintHit(baseHit.point, null, isPinned);
+    return data
+      ? {
+          data,
+          point: baseHit.point.clone(),
+          targetObject: null,
+        }
+      : null;
   };
 
   /**
@@ -212,7 +260,9 @@ export function createSceneRaycaster(params: {
   };
 
   return {
+    setLocale,
     inspectBlueprintPointer,
+    resolveBlueprintHit,
     pickNormalTarget,
   };
 }

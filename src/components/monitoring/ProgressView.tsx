@@ -3,14 +3,17 @@
 import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { RuntimeMetaBar } from "@/components/monitoring/RuntimeMetaBar";
 import { RuntimeStatusGuard } from "@/components/monitoring/RuntimeStatusGuard";
 import {
   formatLatencyMs,
+  formatLocalTimestamp,
   formatNumberId,
-  formatTimestampWib,
+  formatPercentageId,
   getStatusPillClass,
 } from "@/components/monitoring/runtimeViewUtils";
+import { formatTemplate } from "@/lib/i18n";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import type { DelegationTreeNode, ProgressItem } from "@/lib/runtime/types";
 import { useRuntimeStream } from "@/lib/runtime/useRuntimeStream";
@@ -82,6 +85,7 @@ function getDepthIndentClass(depth: number): string {
  * Merender banner tugas aktif saat ini secara terpusat agar tidak terjadi duplikasi markup pada kondisi kosong maupun terisi.
  */
 function ActiveTaskBanner({ title }: Readonly<{ title: string | null }>): ReactNode {
+  const { t } = useLocale();
   const cleanTitle = title?.trim();
   if (!cleanTitle) {
     return null;
@@ -89,7 +93,7 @@ function ActiveTaskBanner({ title }: Readonly<{ title: string | null }>): ReactN
 
   return (
     <section
-      aria-label="Tugas aktif saat ini"
+      aria-label={t.monitoring.progress.activeTaskAriaLabel}
       className="flex items-start gap-3 rounded-xl border border-strong_cyan-400/50 bg-strong_cyan-900/50 p-4 backdrop-blur-md dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/20"
     >
       <FontAwesomeIcon
@@ -98,7 +102,7 @@ function ActiveTaskBanner({ title }: Readonly<{ title: string | null }>): ReactN
       />
       <div className="min-w-0 flex-1">
         <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-strong_cyan-100 dark:text-strong_cyan-500">
-          Tugas Aktif Saat Ini
+          {t.monitoring.progress.activeTaskLabel}
         </p>
         <h2 className="mt-0.5 break-words text-sm font-semibold text-dark_teal-100 dark:text-mint_cream-500 sm:text-base">
           {cleanTitle}
@@ -112,6 +116,8 @@ function ActiveTaskBanner({ title }: Readonly<{ title: string | null }>): ReactN
  * Merender tampilan pemantauan Progress real-time berisi ringkasan rata-rata, checklist aktif, pohon delegasi, dan daftar sesi.
  */
 export function ProgressView(): ReactNode {
+  const { locale, t } = useLocale();
+  const progressText = t.monitoring.progress;
   const { snapshot, isLoading, streamError } = useRuntimeStream();
   const items = snapshot?.progress.items ?? EMPTY_PROGRESS_ITEMS;
   const activeChecklist = snapshot?.activeChecklist ?? null;
@@ -170,34 +176,39 @@ export function ProgressView(): ReactNode {
 
     const metricCards = [
       {
-        label: "Rata-rata Progress",
-        value: summary.averagePercentage !== null ? `${summary.averagePercentage}%` : "-",
+        label: progressText.cards.avgProgress,
+        value:
+          summary.averagePercentage !== null
+            ? formatPercentageId(summary.averagePercentage, locale)
+            : "-",
         note:
           snapshot?.telemetry.progress.summary ||
           (summary.averagePercentage !== null
-            ? "Akumulasi seluruh sesi"
-            : "Metrik persentase belum tersedia"),
+            ? progressText.cards.avgNoteAllSessions
+            : progressText.cards.avgNoteUnavailable),
         icon: DASHBOARD_ICONS.progressBar,
       },
       {
-        label: "Total Sesi Terpantau",
-        value: formatNumberId(items.length),
+        label: progressText.cards.totalSessions,
+        value: formatNumberId(items.length, locale),
         note:
           items.length > 0
-            ? `${formatNumberId(summary.completedItems)} sesi mencapai 100%`
-            : "Belum ada sesi terpantau",
+            ? formatTemplate(progressText.cards.totalSessionsNoteTemplate, {
+                count: formatNumberId(summary.completedItems, locale),
+              })
+            : progressText.cards.totalSessionsEmptyNote,
         icon: DASHBOARD_ICONS.progress,
       },
       {
-        label: "Rasio Langkah Selesai",
+        label: progressText.cards.stepRatio,
         value:
           summary.totalSteps > 0
-            ? `${formatNumberId(summary.totalCompletedSteps)} / ${formatNumberId(summary.totalSteps)}`
+            ? `${formatNumberId(summary.totalCompletedSteps, locale)} / ${formatNumberId(summary.totalSteps, locale)}`
             : "-",
         note:
           summary.totalSteps > 0
-            ? "Langkah selesai dibanding total langkah"
-            : "Belum ada metrik langkah pada sesi",
+            ? progressText.cards.stepRatioNote
+            : progressText.cards.stepRatioEmptyNote,
         icon: DASHBOARD_ICONS.activeBolt,
       },
     ] as const;
@@ -207,7 +218,7 @@ export function ProgressView(): ReactNode {
         <ActiveTaskBanner title={activeTaskTitle} />
 
         <section
-          aria-label="Ringkasan progres pekerjaan"
+          aria-label={progressText.summaryAriaLabel}
           className="grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
           {metricCards.map((card) => (
@@ -234,7 +245,7 @@ export function ProgressView(): ReactNode {
 
         {activeChecklist && (
           <section
-            aria-label="Checklist tugas aktif"
+            aria-label={progressText.checklist.sectionAriaLabel}
             className="flex w-full flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dark_teal-900 pb-3 dark:border-dark_teal-400">
@@ -245,7 +256,7 @@ export function ProgressView(): ReactNode {
                 />
                 <div className="min-w-0">
                   <p className="text-[0.7rem] font-semibold uppercase tracking-wide text-dark_teal-500 dark:text-dark_teal-800">
-                    Checklist Tugas Aktif (update_steps)
+                    {progressText.checklist.kicker}
                   </p>
                   <h2 className="break-words text-sm font-semibold text-dark_teal-100 dark:text-mint_cream-500 sm:text-base">
                     {activeChecklist.title}
@@ -253,14 +264,16 @@ export function ProgressView(): ReactNode {
                 </div>
               </div>
               <span className="shrink-0 rounded-lg border border-strong_cyan-400/50 bg-strong_cyan-900 px-2.5 py-0.5 text-xs font-semibold text-strong_cyan-100 dark:border-strong_cyan-500/40 dark:bg-strong_cyan-100/60 dark:text-strong_cyan-600">
-                {formatNumberId(completedChecklistCount)} /{" "}
-                {formatNumberId(activeChecklist.items.length)} selesai
+                {formatTemplate(progressText.checklist.completedTemplate, {
+                  done: formatNumberId(completedChecklistCount, locale),
+                  total: formatNumberId(activeChecklist.items.length, locale),
+                })}
               </span>
             </div>
 
             {activeChecklist.items.length === 0 ? (
               <p className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-                Belum ada item langkah pada checklist tugas aktif.
+                {progressText.checklist.emptyItems}
               </p>
             ) : (
               <ul className="flex flex-col gap-2">
@@ -309,7 +322,7 @@ export function ProgressView(): ReactNode {
 
         {delegationTree.length > 0 && (
           <section
-            aria-label="Pohon delegasi dan latensi per agent"
+            aria-label={progressText.delegation.sectionAriaLabel}
             className="flex w-full flex-col gap-3 rounded-xl border border-dark_teal-900 bg-mint_cream-900/90 p-4 backdrop-blur-md dark:border-dark_teal-400 dark:bg-dark_teal-200/90 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dark_teal-900 pb-3 dark:border-dark_teal-400">
@@ -319,11 +332,13 @@ export function ProgressView(): ReactNode {
                   className="h-4 w-4 shrink-0 text-strong_cyan-200 dark:text-strong_cyan-500"
                 />
                 <h2 className="text-sm font-semibold text-dark_teal-100 dark:text-mint_cream-500 sm:text-base">
-                  Pohon Delegasi & Latensi per Agent
+                  {progressText.delegation.title}
                 </h2>
               </div>
               <span className="text-xs text-dark_teal-500 dark:text-dark_teal-800">
-                {formatNumberId(delegationTree.length)} simpul percakapan
+                {formatTemplate(progressText.delegation.nodesCountTemplate, {
+                  count: formatNumberId(delegationTree.length, locale),
+                })}
               </span>
             </div>
 
@@ -346,7 +361,9 @@ export function ProgressView(): ReactNode {
                         <span>{node.agentId}</span>
                       </span>
                       <span className="text-[0.7rem] text-dark_teal-500 dark:text-dark_teal-800">
-                        Kedalaman {node.depth}
+                        {formatTemplate(progressText.delegation.depthTemplate, {
+                          depth: formatNumberId(node.depth, locale),
+                        })}
                       </span>
                     </div>
                     <p className="mt-1 break-words text-xs font-semibold text-dark_teal-100 dark:text-mint_cream-500 sm:text-sm">
@@ -356,10 +373,14 @@ export function ProgressView(): ReactNode {
 
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="rounded-md border border-dark_teal-700/40 bg-mint_cream-900 px-2 py-0.5 font-medium tabular-nums text-dark_teal-400 dark:border-dark_teal-500/50 dark:bg-dark_teal-200 dark:text-dark_teal-900">
-                      {formatNumberId(node.stepCount)} langkah
+                      {formatTemplate(progressText.delegation.stepsTemplate, {
+                        count: formatNumberId(node.stepCount, locale),
+                      })}
                     </span>
                     <span className="rounded-md border border-dark_teal-700/40 bg-mint_cream-900 px-2 py-0.5 font-medium tabular-nums text-dark_teal-400 dark:border-dark_teal-500/50 dark:bg-dark_teal-200 dark:text-dark_teal-900">
-                      Latensi: {formatLatencyMs(node.avgStepLatencyMs)}
+                      {formatTemplate(progressText.delegation.latencyTemplate, {
+                        latency: formatLatencyMs(node.avgStepLatencyMs, locale),
+                      })}
                     </span>
                     <span
                       className={`inline-flex shrink-0 items-center rounded-lg border px-2 py-0.5 text-[0.7rem] font-medium ${getStatusPillClass(node.status)}`}
@@ -375,7 +396,7 @@ export function ProgressView(): ReactNode {
 
         {items.length > 0 && (
           <section
-            aria-label="Daftar progres sesi runtime"
+            aria-label={progressText.sessions.sectionAriaLabel}
             className="flex w-full flex-col gap-3"
           >
             {items.map((item) => {
@@ -385,9 +406,12 @@ export function ProgressView(): ReactNode {
                 pct !== null && pct >= 100
                   ? "bg-strong_cyan-200 dark:bg-strong_cyan-500"
                   : "bg-dark_teal-500 dark:bg-royal_gold-500";
-              const updatedAtText =
-                item.updatedAtWib?.trim() ||
-                formatTimestampWib(item.updatedAt, "Waktu tidak tersedia");
+              const updatedAtText = formatLocalTimestamp(
+                item.updatedAt,
+                snapshot?.timezone,
+                progressText.sessions.timeUnavailable,
+                locale,
+              );
 
               return (
                 <article
@@ -400,7 +424,10 @@ export function ProgressView(): ReactNode {
                         {item.label}
                       </h2>
                       <p className="mt-0.5 text-xs text-dark_teal-500 dark:text-dark_teal-800">
-                        Sumber: {item.source} | Diperbarui: {updatedAtText}
+                        {formatTemplate(progressText.sessions.metaTemplate, {
+                          source: item.source,
+                          updatedAt: updatedAtText,
+                        })}
                       </p>
                     </div>
                     <span
@@ -414,16 +441,21 @@ export function ProgressView(): ReactNode {
                     <div className="flex items-center justify-between gap-2 text-xs font-medium text-dark_teal-500 dark:text-dark_teal-800">
                       <span>
                         {item.totalSteps > 0
-                          ? `Langkah selesai: ${formatNumberId(item.completedSteps)} / ${formatNumberId(item.totalSteps)}`
-                          : "Metrik langkah belum tersedia"}
+                          ? formatTemplate(progressText.sessions.stepsCompletedTemplate, {
+                              done: formatNumberId(item.completedSteps, locale),
+                              total: formatNumberId(item.totalSteps, locale),
+                            })
+                          : progressText.sessions.stepsUnavailable}
                       </span>
                       <span className="font-semibold text-dark_teal-100 dark:text-mint_cream-500">
-                        {pct !== null ? `${pct}%` : "-"}
+                        {pct !== null ? formatPercentageId(pct, locale) : "-"}
                       </span>
                     </div>
                     <div
                       role="progressbar"
-                      aria-label={`Progres ${item.label}`}
+                      aria-label={formatTemplate(progressText.sessions.progressBarAriaTemplate, {
+                        label: item.label,
+                      })}
                       aria-valuenow={pct ?? undefined}
                       aria-valuemin={0}
                       aria-valuemax={100}
@@ -457,15 +489,12 @@ export function ProgressView(): ReactNode {
         isLoading={isLoading}
         streamError={streamError}
         isEmpty={!hasAnyProgressData}
-        waitingTitle="Memuat Data Progress Runtime"
-        waitingDescription="Sistem sedang membaca progres sesi pekerjaan aktual dari transkrip runtime workspace."
-        errorTitle="Koneksi Runtime Progress Terputus"
-        errorFallbackDescription="Backend tidak dapat mengakses data progres runtime saat ini."
-        emptyTitle="Belum Ada Data Progress"
-        emptyDescription={
-          snapshot?.progress.note ??
-          "Belum ditemukan daftar progres sesi pengerjaan pada sumber runtime workspace."
-        }
+        waitingTitle={progressText.waitingTitle}
+        waitingDescription={progressText.waitingDescription}
+        errorTitle={progressText.errorTitle}
+        errorFallbackDescription={progressText.errorFallbackDescription}
+        emptyTitle={progressText.emptyTitle}
+        emptyDescription={snapshot?.progress.note ?? progressText.emptyDescriptionFallback}
         emptyHeader={<ActiveTaskBanner title={activeTaskTitle} />}
       >
         {renderProgressBody()}

@@ -3,6 +3,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { OfficeCanvas3D, type OfficeCanvas3DProps } from "@/components/OfficeCanvas3D";
 import { Sidebar } from "@/components/Sidebar";
 import { AgentInspectorDrawer } from "@/components/floating/AgentInspectorDrawer";
@@ -37,6 +38,7 @@ const OfficeCanvasView = OfficeCanvas3D as OfficeCanvasWithTourProp;
  * Merender halaman utama Homepage 3D dengan kanvas WebGL real-time penuh, kontrol kamera 3D, floating menu, dan drawer Sidebar.
  */
 export function HomepageShell(): ReactNode {
+  const { t } = useLocale();
   const { snapshot, isLoading, streamError } = useRuntimeStream();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -402,13 +404,13 @@ export function HomepageShell(): ReactNode {
       ? activeControlPanel
       : null;
   const toggleFloatingMenusLabel = areFloatingMenusHidden
-    ? "Tampilkan Floating Menu"
-    : "Sembunyikan Floating Menu";
+    ? t.homepage.showFloatingMenus
+    : t.homepage.hideFloatingMenus;
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-mint_cream-500 text-dark_teal-100 dark:bg-dark_teal-100 dark:text-mint_cream-500">
-      <main aria-label="Area kanvas visualisasi 3D" className="h-full w-full">
-        <h1 className="sr-only">Newagy Dashboard - Visualisasi Kantor 3D</h1>
+      <main aria-label={t.homepage.mainAriaLabel} className="h-full w-full">
+        <h1 className="sr-only">{t.homepage.srHeading}</h1>
         <OfficeCanvasView
           snapshot={snapshot}
           isLoading={isLoading}
@@ -509,6 +511,7 @@ export function HomepageShell(): ReactNode {
       <AgentInspectorDrawer
         agent={selectedAgent}
         agents={agents}
+        timezone={snapshot?.timezone ?? null}
         isFollowed={
           effectiveTourMode === "none" &&
           selectedAgent !== null &&
@@ -522,6 +525,7 @@ export function HomepageShell(): ReactNode {
 
       <RackInspectorDrawer
         folder={selectedRack}
+        timezone={snapshot?.timezone ?? null}
         isTopLayer={!isSidebarOpen}
         onClose={handleCloseRackInspector}
       />

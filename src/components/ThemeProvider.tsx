@@ -23,8 +23,8 @@ interface ThemeContextValue {
   toggleTheme: () => void;
 }
 
-export const THEME_STORAGE_KEY = "newagy-dash-theme";
-const THEME_EVENT_NAME = "newagy-theme-change";
+export const THEME_STORAGE_KEY = "agy-visual-office-theme";
+const THEME_EVENT_NAME = "agy-visual-office-theme-change";
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";

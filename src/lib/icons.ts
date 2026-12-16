@@ -30,6 +30,7 @@ import {
   faInbox,
   faLayerGroup,
   faListCheck,
+  faLock,
   faLockOpen,
   faMagnifyingGlass,
   faMagnifyingGlassMinus,
@@ -39,6 +40,7 @@ import {
   faMinimize,
   faMoon,
   faPlugCircleExclamation,
+  faRightFromBracket,
   faRobot,
   faRotateLeft,
   faRoute,
@@ -62,7 +64,7 @@ export function initializeFontAwesome(): void {
 }
 
 /**
- * Menyediakan daftar ikon Font Awesome terpusat sesuai spesifikasi sistem desain Newagy Dashboard.
+ * Menyediakan daftar ikon Font Awesome terpusat sesuai spesifikasi sistem desain AGY Visual Office.
  */
 export const DASHBOARD_ICONS = {
   menu: faBars,
@@ -112,7 +114,9 @@ export const DASHBOARD_ICONS = {
   blueprint: faBorderAll,
   copy: faCopy,
   check: faCheck,
+  lock: faLock,
   unlock: faLockOpen,
+  logout: faRightFromBracket,
   pin: faThumbtack,
   eyeOpen: faEye,
   eyeSlash: faEyeSlash,

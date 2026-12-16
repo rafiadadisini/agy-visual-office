@@ -1,5 +1,8 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 
 /**
@@ -10,7 +13,6 @@ export type RuntimeStateVariant = "waiting" | "empty" | "error";
 const VARIANT_CONFIG = {
   waiting: {
     icon: DASHBOARD_ICONS.waitingRuntime,
-    badgeLabel: "Menunggu Runtime",
     containerStyle:
       "border-dark_teal-900 bg-mint_cream-900/90 dark:border-dark_teal-400 dark:bg-dark_teal-200/90",
     badgeStyle:
@@ -19,7 +21,6 @@ const VARIANT_CONFIG = {
   },
   empty: {
     icon: DASHBOARD_ICONS.emptyInbox,
-    badgeLabel: "Belum Ada Data",
     containerStyle:
       "border-dark_teal-900 bg-mint_cream-900/90 dark:border-dark_teal-400 dark:bg-dark_teal-200/90",
     badgeStyle:
@@ -28,7 +29,6 @@ const VARIANT_CONFIG = {
   },
   error: {
     icon: DASHBOARD_ICONS.errorTriangle,
-    badgeLabel: "Koneksi Terputus",
     containerStyle:
       "border-grapefruit_pink-500/50 bg-grapefruit_pink-900/40 dark:border-grapefruit_pink-500/50 dark:bg-grapefruit_pink-100/30",
     badgeStyle:
@@ -49,7 +49,9 @@ export function RuntimeStatusState({
   description: string;
   variant?: RuntimeStateVariant;
 }>): ReactNode {
+  const { t } = useLocale();
   const styles = VARIANT_CONFIG[variant];
+  const badgeLabel = t.monitoring.statusBadge[variant];
 
   return (
     <section
@@ -69,7 +71,7 @@ export function RuntimeStatusState({
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${styles.badgeStyle}`}
         >
           <FontAwesomeIcon icon={DASHBOARD_ICONS.statusDot} className="h-2.5 w-2.5" />
-          <span>{styles.badgeLabel}</span>
+          <span>{badgeLabel}</span>
         </span>
       </div>
       <p className="text-sm leading-relaxed text-dark_teal-500 dark:text-dark_teal-800">

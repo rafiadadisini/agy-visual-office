@@ -1,15 +1,16 @@
 "use client";
 
 import type { KeyboardEvent, ReactNode } from "react";
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { useLocale } from "@/components/LocaleProvider";
 import { LogsActivityTab } from "@/components/monitoring/LogsActivityTab";
 import { LogsRawTab } from "@/components/monitoring/LogsRawTab";
 import { RuntimeMetaBar } from "@/components/monitoring/RuntimeMetaBar";
 import {
+  getLogsTabs,
   INITIAL_RUNTIME_LOGS_FILTER,
   INITIAL_WORKSPACE_ACTIVITY_FILTER,
-  LOGS_TABS,
   type LogsTabId,
   type RuntimeLogsFilterState,
   type WorkspaceActivityFilterState,
@@ -21,6 +22,7 @@ import { useRuntimeStream } from "@/lib/runtime/useRuntimeStream";
  * Merender tampilan pemantauan Log Runtime dan Aktivitas Workspace dengan navigasi tab aksesibel serta state filter persisten.
  */
 export function LogsView(): ReactNode {
+  const { locale, t } = useLocale();
   const { snapshot, isLoading, streamError } = useRuntimeStream();
   const [activeTab, setActiveTab] = useState<LogsTabId>("runtime");
   const [runtimeFilter, setRuntimeFilter] = useState<RuntimeLogsFilterState>(
@@ -36,13 +38,14 @@ export function LogsView(): ReactNode {
     workspace: null,
   });
 
+  const logsTabs = useMemo(() => getLogsTabs(t.monitoring.logs), [t.monitoring.logs]);
   const isWorkspaceTab = activeTab === "workspace";
 
   /**
    * Memindahkan fokus dan seleksi tab menggunakan tombol arah keyboard sesuai pola tablist ARIA.
    */
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void => {
-    const tabCount = LOGS_TABS.length;
+    const tabCount = logsTabs.length;
     let nextIndex: number | null = null;
 
     if (event.key === "ArrowRight") {
@@ -60,7 +63,7 @@ export function LogsView(): ReactNode {
     }
 
     event.preventDefault();
-    const targetTab = LOGS_TABS[nextIndex];
+    const targetTab = logsTabs[nextIndex];
     setActiveTab(targetTab.id);
     tabRefs.current[targetTab.id]?.focus();
   };
@@ -69,10 +72,10 @@ export function LogsView(): ReactNode {
     <div className="flex w-full flex-col gap-5">
       <div
         role="tablist"
-        aria-label="Kategori pemantauan log dan aktivitas"
+        aria-label={t.monitoring.logs.tablistAriaLabel}
         className="flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-dark_teal-900 dark:border-dark_teal-400"
       >
-        {LOGS_TABS.map((tab, index) => {
+        {logsTabs.map((tab, index) => {
           const isSelected = activeTab === tab.id;
           const tabId = `${tabBaseId}-tab-${tab.id}`;
           const panelId = `${tabBaseId}-panel-${tab.id}`;
@@ -105,7 +108,7 @@ export function LogsView(): ReactNode {
               <span>{tab.label}</span>
               {typeof itemCount === "number" && (
                 <span className="rounded-md border border-dark_teal-700/30 bg-mint_cream-800 px-1.5 py-0.5 text-[0.7rem] font-medium text-dark_teal-500 dark:border-dark_teal-500/40 dark:bg-dark_teal-300 dark:text-dark_teal-800">
-                  {formatNumberId(itemCount)}
+                  {formatNumberId(itemCount, locale)}
                 </span>
               )}
             </button>
