@@ -1,17 +1,17 @@
-# Skema Runtime Host dan Workspace Newagy Dashboard
+# Antigravity Runtime and Workspace Schema
 
-Dokumen ini mencatat struktur aktual mount kontainer `newagy-dash` pada `/host/antigravity-cli` dan `/host/newagy-studio` serta pemetaannya ke kontrak data `RuntimeSnapshot` yang disajikan oleh endpoint `/api/runtime` dan `/api/runtime/stream`.
+This document describes the generic host workspace and Antigravity CLI runtime directory schema read by AGY Visual Office, including agent auto-detection, workspace folder classification, SQLite and transcript readers, and mapping to `RuntimeSnapshot`.
 
-## 1. Konfigurasi Mount dan Variabel Lingkungan
+## 1. Mount Paths and Operational Tuning
 
-Kontainer `newagy-dash` memasang dua volume host dalam mode baca saja (`:ro`) melalui `docker-compose.yaml`:
+AGY Visual Office reads two read-only directory roots configured via `src/lib/runtime/format.ts`:
 
-| Variabel Lingkungan | Nilai Default Kontainer | Sumber Host | Mode |
+| Variable | Container Default | Access Mode | Purpose |
 | --- | --- | --- | --- |
-| `WORKSPACE_MOUNT_PATH` | `/host/newagy-studio` | `/home/agentdisini/newagy-studio` | `:ro` |
-| `RUNTIME_MOUNT_PATH` | `/host/antigravity-cli` | `/home/agentdisini/.gemini/antigravity-cli` | `:ro` |
+| `WORKSPACE_MOUNT_PATH` | `/host/workspace` | Read-only (`:ro` in Docker) | Workspace root scanned for folders, Git status, and optional `.agents/agents/` definitions. |
+| `RUNTIME_MOUNT_PATH` | `/host/antigravity-cli` | Read-only (`:ro` in Docker) | Antigravity CLI runtime root scanned for `brain/`, `history.jsonl`, and `conversation_summaries.db`. |
 
-Variabel lingkungan operasional opsional untuk penyetelan backend (`src/lib/runtime/runtimeConfig.ts`):
+Operational reader limits in `src/lib/runtime/runtimeConfig.ts`:
 
 - `RUNTIME_MAX_RECENT_BRAINS` (default `24`)
 - `RUNTIME_MAX_LOG_ENTRIES` (default `250`)
@@ -21,121 +21,138 @@ Variabel lingkungan operasional opsional untuk penyetelan backend (`src/lib/runt
 - `RUNTIME_MAX_FILE_CACHE` (default `256`)
 - `RUNTIME_STREAM_INTERVAL_MS` / `STREAM_INTERVAL_MS` (default `2000`)
 
-## 2. Struktur `/host/newagy-studio`
+## 2. Workspace Directory Schema (`WORKSPACE_MOUNT_PATH`)
 
-### 2.1 Folder Kerja Root Workspace
+### 2.1 Folder Discovery and Containment
 
-Direktori non-tersembunyi pada root `/host/newagy-studio` yang dipetakan sebagai folder kerja (`workspaceFolders`):
+`src/lib/runtime/workspaceFolders.ts` scans top-level entries inside `WORKSPACE_MOUNT_PATH`:
 
-- `newagy-dash`
-- `others`
-- `planning`
-- `project`
-- `scripts`
-- `storage`
-- `wiki-glosarium`
-- `wiki-knowledge`
-- `wiki-memory`
+- Includes visible directories and symlinks whose `realpath` resolves strictly inside `WORKSPACE_MOUNT_PATH` (`isResolvedPathInsideRoot`). Symlinks resolving outside the workspace root are excluded.
+- Excludes all dot-prefixed entries (`.*`) and explicitly excludes `.agents`, `.creadentials`, and `.git`.
 
-Direktori yang dikecualikan dari daftar folder kerja sesuai aturan workspace:
+### 2.2 Workspace Folder Classification (`WorkspaceFolderKind`)
 
-- Seluruh direktori yang diawali titik (`.`), termasuk `.agents`, `.creadentials`, dan `.git`.
-- Direktori `trash`.
+Each discovered root folder is classified into one of four `WorkspaceFolderKind` values by `resolveWorkspaceFolderKind()` in `src/lib/runtime/workspaceFolders.ts` and enriched by `readWorkspaceActivities()` in `src/lib/runtime/workspaceActivityReader.ts`:
 
-### 2.2 Definisi Agent di `.agents/agents/`
+| `kind` | Matching Rule |
+| --- | --- |
+| `trash` | Folder name equals `trash` (case-insensitive). Skipped during Git repository scanning. |
+| `docs` | Folder name matches `docs`, `doc`, or `documentation` (case-insensitive). |
+| `code` | Folder name matches `project`, `projects`, `src`, `app`, `apps`, `packages`, `scripts`, or `lib` (case-insensitive), or the folder contains a direct `.git` entry or child directories containing `.git` repositories. |
+| `workspace` | All other non-hidden workspace directories that do not match the rules above. |
 
-Setiap agent tersimpan dalam subdirektori `/host/newagy-studio/.agents/agents/<agent-id>/agent.md`. Definisi `coordinator-agent` dibaca dari `IDENTITY.md` dan `AGENTS.md` pada root workspace apabila tidak memiliki direktori terpisah. Struktur file `agent.md` terdiri dari:
+For `code` container folders without a top-level `.git`, `workspaceActivityReader.ts` scans immediate non-hidden child directories (also validated with `isRealPathInsideRoot`) and aggregates their branch, dirty counts, and latest commit metadata.
 
-1. Frontmatter YAML yang memuat `name`, `description`, `mainAgent`, `subagent`, `tools`, serta metadata hirarki opsional (`tier`, `category`, atau `kategori`).
-2. Konten Markdown yang memuat metadata peran, termasuk `nickname` serta deskripsi tugas.
+### 2.3 Agent Definitions: `.agents/agents/` Auto-Detect vs `brain/*` Fallback
 
-Klasifikasi hirarki (`tier`) ditentukan secara berurutan dari metadata frontmatter eksplisit, pola identitas `id`, hingga fallback `"spesialis"`.
+Agent discovery (`src/lib/runtime/agentDefinitions.ts` and `src/lib/runtime/runtimeService.ts`) supports two modes:
 
-## 3. Struktur `/host/antigravity-cli`
+1. **Workspace Definition Mode (`.agents/agents/`)**:
+   - Reads `<workspace>/.agents/agents/<agent-id>/agent.md` for every non-hidden directory inside `.agents/agents/` (validated via `isRealPathInsideRoot`).
+   - Parses YAML frontmatter fields `name`, `description`, and optional `tier` / `category` / `kategori`, plus Markdown `nickname` fields.
+   - Reads `coordinator-agent` metadata from root `IDENTITY.md` and `AGENTS.md` if no separate `.agents/agents/coordinator-agent/agent.md` exists.
+   - Determines `tier` (`utama`, `orkestrator`, `pengawas`, `spesialis`, `otomatis`) via `resolveAgentTier()`: checks frontmatter first, then ID patterns (`coordinator` -> `utama`, `orkestrator`/`orchestrator` -> `orkestrator`, `pengawas` -> `pengawas`, `memory`/`knowledge`/`glosarium` -> `otomatis`, default `spesialis`).
+2. **Observed Runtime Fallback Mode (`brain/*`)**:
+   - Activated automatically when `.agents/agents/` is missing or contains no valid `agent.md` definitions (`!definitionMeta.hasDirectoryDefinitions`).
+   - `buildObservedAgentDefinitions()` synthesizes `AgentDefinition` records from observed runtime data in `observation.agentActivities`, `observation.ephemeralSubagents`, and `observation.delegationTree`.
+   - `coordinator-agent` is labeled `"Main Agent"` with role `"Primary Antigravity workspace agent"` and tier `"utama"`.
+   - Other observed agent IDs are converted from slug format (for example `code-reviewer`) to Title Case display names (for example `"Code Reviewer"`) with tier resolved via `resolveAgentTier()`.
 
-### 3.1 Ringkasan Percakapan pada `conversation_summaries.db`
+## 3. Antigravity Runtime Directory Schema (`RUNTIME_MOUNT_PATH`)
 
-Database SQLite `/host/antigravity-cli/conversation_summaries.db` dibaca secara read-only melalui `node:sqlite` dengan penyalinan snapshot WAL-safe ke direktori privat `/tmp` (mode `query_only = ON`) serta fallback URI `?mode=ro&immutable=1` apabila snapshot gagal, dilengkapi debounce TTL cache berbasis signature database + WAL serta fallback graceful apabila database tidak tersedia.
+### 3.1 `conversation_summaries.db` (SQLite)
 
-Selain fungsi `readConversationSummaries`, modul `src/lib/runtime/conversationSummaryReader.ts` juga menyediakan fungsi read-only `readChildConversationIds` untuk memetakan anak percakapan dari kolom `parent_conversation_id` agar penelusuran pohon delegasi tidak terpotong oleh `RUNTIME_MAX_RECENT_BRAINS`.
+`src/lib/runtime/conversationSummaryReader.ts` reads `<runtime>/conversation_summaries.db` without writing to the host mount:
 
-Kolom yang dibaca dari tabel `conversation_summaries` (disesuaikan secara dinamis melalui `PRAGMA table_info`):
+- **WAL-Safe Snapshot Strategy**: Copies `conversation_summaries.db` and `conversation_summaries.db-wal` (up to `128 MiB` combined) into a private `0o700` directory under `/tmp/agy-visual-office-sqlite-*`, verifies identical `(mtimeMs, size)` file signatures before and after copy (up to `2` retries), and queries via `node:sqlite` `DatabaseSync` with `PRAGMA query_only = ON`.
+- **Fallback**: If snapshot creation fails, opens the source database using read-only immutable URI mode (`file:<path>?mode=ro&immutable=1`). If `node:sqlite` or the database file is unavailable, returns empty maps gracefully.
+- **Dynamic Column Discovery**: Runs `PRAGMA table_info(conversation_summaries)` and queries `conversation_id` (or `id`) plus optional columns: `status`, `not_fully_idle`, `killed`, `title`, `preview`, `parent_conversation_id`, `nesting_depth`, `step_count`, `workspace_uris`, and `agent_name`.
+- **Functions**: `readConversationSummaries()` retrieves summary records for known IDs; `readChildConversationIds()` resolves child IDs from `parent_conversation_id` so multi-level delegation trees are preserved beyond `RUNTIME_MAX_RECENT_BRAINS`.
 
-- `conversation_id` atau `id`
-- `status`, `not_fully_idle`, `killed`
-- `title`, `preview`
-- `parent_conversation_id`, `nesting_depth`, `step_count`
-- `workspace_uris`, `agent_name`
+### 3.2 Conversation Directories under `brain/<conversation-uuid>/`
 
-### 3.2 Metadata Subagent pada `brain/<conversation-uuid>/.system_generated/subagents/`
+`src/lib/runtime/runtimeReaders.ts` scans recent directories in `<runtime>/brain/`, prioritizing parent directories that contain `.system_generated/subagents`, then traverses parent-child delegation chains up to `MAX_TRAVERSAL_DEPTH = 12` and `MAX_TRAVERSED_CONVERSATIONS = 256`:
 
-Setiap subagent yang dijalankan dalam suatu percakapan memiliki file JSON `<subagent-uuid>.json` dengan struktur field aktual:
+- **Subagent Metadata (`.system_generated/subagents/<subagent-uuid>.json`)**:
+  - `conversationId` (`string`): Subagent conversation UUID.
+  - `subagentDescriptor` (`object`): Contains `typeName` (matched to agent ID) and `role` (role description).
+  - `state` (`string`): Lifecycle state such as `SUBAGENT_STATE_ALIVE` or `SUBAGENT_STATE_KILLED`.
+- **Execution Transcript (`.system_generated/logs/transcript.jsonl`)**:
+  - Read via tail-read (`MAX_JSONL_TAIL_BYTES = 2 MiB`) and cached in an LRU map keyed by `(mtimeMs, size)`.
+  - Common fields: `step_index`, `source` (`SYSTEM`, `MODEL`, etc.), `type` (`SYSTEM_MESSAGE`, `PLANNER_RESPONSE`, `GENERIC`), `status` (`DONE`, `RUNNING`, `ERROR`, `INVALID`, etc.), `created_at` (ISO-8601), `thinking`, `content`, `error`.
+  - Model response fields (`PLANNER_RESPONSE`): `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `tool_calls` (array of `{ name, args }`).
+- **Pending Messages (`.system_generated/messages/undelivered/`)**:
+  - Non-hidden files inside this directory are counted for each conversation's `undeliveredCount` metric.
+- **Artifact Feedback Metadata (`*.metadata.json`)**:
+  - Top `MAX_FEEDBACK_SCAN_BRAINS` (`6`) brain directories are scanned for `*.metadata.json` files with `requestFeedback: true` (or `RequestFeedback: true`) and `summary` (or `Summary`).
 
-- `conversationId` (`string`): identitas percakapan subagent.
-- `subagentDescriptor` (`object`): memuat `typeName` (cocok dengan `<agent-id>` pada `.agents/agents/`) serta `role` (deskripsi peran singkat).
-- `state` (`string`): status siklus hidup subagent (`SUBAGENT_STATE_ALIVE`, `SUBAGENT_STATE_KILLED`, dan sebagainya).
-- `spawnStepIndex` (`number`): indeks langkah saat subagent dibuat.
-- `workspaceUris` (`string[]`): daftar URI workspace target.
+### 3.3 Prompt History (`history.jsonl`)
 
-### 3.3 Transkrip Langkah dan Token pada `brain/<conversation-uuid>/.system_generated/logs/transcript.jsonl`
+`<runtime>/history.jsonl` is read (tail up to `2 MiB`, last `RUNTIME_MAX_HISTORY_ENTRIES` entries reversed) with fields:
 
-Setiap baris merupakan objek JSON independen yang mencatat langkah eksekusi percakapan:
+- `display` (`string`): Recorded command or prompt text (redacted and truncated to `140` chars).
+- `timestamp` (`number`): Unix epoch milliseconds converted to ISO-8601 UTC (`null` if missing or invalid).
+- `workspace` (`string`): Host workspace path (`path.basename(workspace)` is mapped to `HistoryEntry.source`).
+- `conversationId` (`string`, optional): Associated conversation ID.
+- `type` (`string`, optional): `"slash_command"` maps to `status: "command"`; other entries map to `status: "recorded"`.
 
-- Umum di semua tipe baris: `step_index`, `source` (`SYSTEM`, `MODEL`, dan lainnya), `type` (`SYSTEM_MESSAGE`, `PLANNER_RESPONSE`, `GENERIC`), `status` (`DONE`, `RUNNING`, `ERROR`, `INVALID`, dan lainnya), `created_at` (format ISO-8601 UTC), `thinking` (opsional), dan `error` (opsional).
-- Khusus baris bertipe `PLANNER_RESPONSE`: `model`, `input_tokens`, `cache_read_tokens`, `output_tokens`, dan `tool_calls`.
+### 3.4 Credential Protection and Redaction
 
-### 3.4 Riwayat Prompt pada `history.jsonl`
+- Sensitive runtime files and credential directories are never surfaced in API payloads.
+- `redactSensitiveText()` in `src/lib/runtime/runtimeTranscriptHelpers.ts` strips private key blocks, `Bearer` tokens, JWTs, AWS access keys (`AKIA`/`ASIA`), API key prefixes (`sk-`, `AIza`, `gh[pousr]_`), URLs containing embedded user/password credentials, and sensitive header/config assignments (`authorization`, `x-api-key`, `cookie`, `password`, `secret`, `token`, etc.) across titles, logs, errors, commands, thinking text, and Git commit messages.
 
-File JSONL di `/host/antigravity-cli/history.jsonl` mencatat riwayat interaksi CLI:
+## 4. Generic Activity Mapping and `RuntimeSnapshot` Contract
 
-- `display` (`string`): teks perintah atau prompt pengguna.
-- `timestamp` (`number`): waktu dalam milidetik sejak Unix epoch.
-- `workspace` (`string`): path direktori workspace tempat perintah dijalankan.
-- `conversationId` (`string`, opsional): identitas percakapan terkait.
-- `type` (`string`, opsional): penanda jenis perintah, misalnya `slash_command`.
+### 4.1 Generic Workflow Activity States (`WorkflowCycleState`)
 
-### 3.5 Metadata Artifact dan Pesan Tertunda
+`resolveWorkflowCycleState()` in `src/lib/runtime/runtimeService.ts` maps runtime observations into five generic states (`WorkflowStageId`):
 
-- File `brain/<conversation-uuid>/*.metadata.json` dipindai untuk mendeteksi `requestFeedback` yang masih aktif dalam `activeWindowMs` dan belum memiliki langkah lanjutan.
-- Direktori `brain/<conversation-uuid>/.system_generated/messages/undelivered/` dihitung jumlah file non-tersembunyinya untuk metrik `undeliveredCount`.
+| Stage Label | `currentStage` | `stageNumber` | Activation Condition |
+| --- | --- | --- | --- |
+| `Idle` | `idle` | `0` (`active: false`) | Default when no agent is active, no feedback is pending, and no recent error exists. |
+| `Active` | `active` | `1` | At least one agent has `status === "active"` without delegation, pending feedback, or error. |
+| `Delegating` | `delegating` | `2` (`completedStages: ["active"]`) | `ephemeralSubagents.length > 0`, more than one agent is active, or an active agent has `activeInteraction.kind === "delegation"` or `activityKind === "orchestrating"`. |
+| `Waiting Input` | `waiting_input` | `3` | `pendingFeedback.active === true` (active `ask_question` tool call or `*.metadata.json` with `requestFeedback: true` inside `activeWindowMs` without newer transcript steps or killed/error states). |
+| `Error` | `error` | `4` | Any active agent or ephemeral subagent has `healthState === "error"`, or an agent has `healthState === "error"` with `lastActiveAt` inside `activeWindowMs`. |
 
-### 3.6 File Lain dan Batasan Privasi
+### 4.2 Tool-to-Activity Classification
 
-- Direktori `log/` dan symlink `cli.log` berisi log internal CLI berformat glog dan tidak dibaca oleh backend dashboard.
-- File kredensial dan konfigurasi privat (`antigravity-oauth-token`, `installation_id`, `settings.json`, serta direktori `.creadentials/` di workspace) tidak pernah dibaca, dicetak, atau diekspos ke API.
-- Teks log, perintah, pemikiran, judul, dan pesan galat disensor terhadap pola kredensial sensitif sebelum dikirim ke klien.
+`mapToolNameToActivity()` in `src/lib/runtime/runtimeTranscriptHelpers.ts` maps transcript `tool_calls` to `AgentActivityKind`:
 
-## 4. Kontrak `RuntimeSnapshot` Aktual
+- `coding`: `edit_file`, `write_file`, `replace_file_content`, `write_to_file`, `generate_image`
+- `reading`: `read_file`, `view_file`, `list_dir`, `find_by_name`, `grep_search`
+- `terminal`: `run_command`, `manage_task`
+- `orchestrating`: `invoke_subagent`, `send_message`, `manage_subagents`, `update_steps`, `schedule`, `define_subagent`, `exit_plan_mode`
+- `researching`: `search_web`
+- `thinking`: `ask_question`, or `PLANNER_RESPONSE` without mapped tool calls
+- `idle`: default when agent `isActive` is `false`
 
-Seluruh stempel waktu tampilan pengguna menggunakan Waktu Indonesia Barat (WIB / UTC+7) dengan format `YYYY-MM-DD HH:mm:ss WIB`.
+### 4.3 Workspace Activity Attribution (`workspaceActivities`)
 
-### 4.1 Pemetaan Field Tingkat Atas
+`readWorkspaceActivities()` cross-checks `workspaceToolEvents` (`write_file`, `edit_file`, `replace_file_content`, `write_to_file`, `generate_image`, `run_command`) against workspace folders:
 
-| Field `RuntimeSnapshot` | Sumber Data Aktual | Kondisi Jika Tidak Tersedia |
+- `agent`: Folder has a verified write or terminal tool event within the `90000` ms manual window or `300000` ms active execution window.
+- `manual`: Folder signature (`mtimeMs`, `dirtyCount`, `lastCommitHash`, `itemCount`) changed within `90000` ms without a matching agent tool event.
+- `system`: Git commit metadata or folder state entries without active agent/manual attribution.
+
+### 4.4 `RuntimeSnapshot` Top-Level Contract
+
+| Field | Source | Fallback When Unavailable |
 | --- | --- | --- |
-| `generatedAt` / `generatedAtWib` | Waktu pembuatan snapshot saat permintaan diproses (ISO-8601 UTC dan WIB) | Selalu terisi |
-| `connection` | Pemeriksaan eksistensi direktori `WORKSPACE_MOUNT_PATH` dan `RUNTIME_MOUNT_PATH` serta keberadaan data | `disconnected`, `partial`, atau `empty` disertai pesan faktual |
-| `workspaceFolders` | Direktori root non-tersembunyi pada `WORKSPACE_MOUNT_PATH` selain folder yang dikecualikan, diperkaya status Git dan atribusi aktivitas (`workspaceToolEvents` untuk `Agent` vs `Manual User` vs `system`) | Array kosong `[]` |
-| `agents` | Gabungan definisi `.agents/agents/*/agent.md` + `IDENTITY.md`/`AGENTS.md` dengan aktivitas `subagents/*.json`, `transcript.jsonl`, dan `conversation_summaries.db` | Array kosong `[]` jika definisi tidak tersedia; status default `"idle"` |
-| `telemetry` | Agregasi ringkas jumlah agent, folder workspace, total token (`calculateTotalTokens`), rata-rata progres, dan status koneksi | Field numerik bernilai `null` saat sumber terkait tidak tersedia |
-| `tokenUsage` | Agregasi `input_tokens`, `output_tokens`, `cache_read_tokens`, `totalTokens`, `cacheHitRatio`, `modelBreakdown`, serta metadata sesi aktif (`activeSessionId`, `activeSessionTitle`, `activeConversationCount`) dari penelusuran penuh pohon percakapan `PLANNER_RESPONSE` | `available: false`, `series: []`, `cacheHitRatio: null`, `modelBreakdown: []`, `activeSessionId: null`, `activeSessionTitle: null`, `activeConversationCount: 0` |
-| `progress` | Rasio langkah berstatus `DONE` terhadap total langkah pada `transcript.jsonl` per sesi terbaru | `available: false`, `items: []` |
-| `logs` | Ringkasan kejadian terstruktur (`step_index`, `source`, `type`, `status`, `model`, `tool_calls`, `error`, `agentId`, `agentName`, `conversationId`, `sessionLabel`) dari `transcript.jsonl` terbaru | `available: false`, `entries: []` |
-| `history` | Entri terbaru dari `/host/antigravity-cli/history.jsonl` | `available: false`, `entries: []` |
-| `activeChecklist` | Pemanggilan tool `update_steps` terbaru pada transkrip sesi terbaru | `null` |
-| `activeTaskTitle` | Judul sesi utama dari `conversation_summaries.db` atau fallback `history.jsonl` non-slash-command | `null` |
-| `delegationTree` | Pohon relasi parent-child percakapan dari `conversation_summaries.db`, `subagents/*.json`, dan latensi transkrip | Array kosong `[]` |
-| `pendingFeedback` | Deteksi `ask_question` atau `*.metadata.json` (`requestFeedback: true`) pada sesi aktif dalam `activeWindowMs` yang belum memiliki langkah lanjutan dan tidak berstatus `killed`/`ERROR`/`INVALID` | `{ active: false, reason: null, updatedAtWib: null }` |
-
-### 4.2 Catatan Kontrak Field Khusus
-
-- **`RuntimeAgent.lastActiveAtWib`** (`string | null`): representasi WIB dari `RuntimeAgent.lastActiveAt`. Bernilai `null` apabila `lastActiveAt` bernilai `null`, dan berisi string format WIB apabila `lastActiveAt` valid.
-- **`RuntimeAgent.fullError`** (`string | null`): hanya terisi apabila `healthState === "error"` pada sesi pemenang dan tidak diwariskan dari sesi lama ke sesi aktif.
-- **`ModelTokenBreakdown.cacheHitRatio`** (`number | null`): persentase cache hit per model LLM dengan pembulatan satu desimal melalui `calculateCacheHitRatio` di `src/lib/runtime/tokenMetrics.ts` (`Math.round((cacheReadTokens / (inputTokens + cacheReadTokens)) * 1000) / 10`). Bernilai `null` apabila total `inputTokens + cacheReadTokens <= 0`.
-- **`TokenUsagePoint` dan `totalTokens`**: dihitung secara konsisten melalui `calculateTotalTokens` (`inputTokens + cacheReadTokens + outputTokens`), dilengkapi `parentConversationId`, `agentId`, serta penanda `activeSession` yang hanya bernilai `true` bagi percakapan dalam pohon `activeSessionId` aktif (Zero Dummy Policy). Label `model` yang kosong mewarisi model valid terakhir pada transkrip yang sama atau sibling satu sesi sebelum fallback ke `"unknown-model"`.
-- **`LogEntry`**: menyertakan `agentId`, `agentName`, `conversationId`, `sessionLabel`, serta `message` hasil `buildStructuredLogMessage` yang memuat ringkasan `tool_calls` dan pesan galat tersensor aman via `redactSensitiveText`.
-- **`workspaceActivities` (`readWorkspaceActivities`)**: melakukan cross-check atribusi `Agent` terhadap `workspaceToolEvents` (`write_file`, `edit_file`, `replace_file_content`, `write_to_file`, `generate_image`, `run_command`). Aktivitas baca saja tanpa tool call penulisan atau eksekusi pada folder terkait tidak diklaim sebagai `Agent`, sehingga perubahan disk atau status `git.isDirty` tetap diatribusikan ke `Pengguna (Manual)` (dalam jendela perubahan) atau `system`.
-- **`HistoryEntry.updatedAt`** (`string | null`): stempel waktu ISO-8601 UTC dari `history.jsonl`. Bernilai `null` apabila field `timestamp` kosong atau tidak valid, dengan pasangan `HistoryEntry.updatedAtWib` bernilai `"-"`.
-- **Endpoint HTTP & SSE**:
-  - `GET /api/runtime`: mengembalikan JSON `RuntimeSnapshot` (status `200`) dengan header `Cache-Control: no-store, no-cache, must-revalidate`, atau JSON galat aman `{ error: string }` dengan status `500` bila terjadi kegagalan internal.
-  - `GET /api/runtime/stream`: menggunakan broadcaster terpusat `src/lib/runtime/runtimeStreamBroadcaster.ts` dengan satu loop berkala (`streamIntervalMs` = `2000` ms) saat ada minimal 1 klien aktif, batas `20` koneksi simultan (HTTP `429` dengan `Retry-After: 5`), directive `retry: 3000`, heartbeat `: keepalive` setiap `15000` ms, coalescing `inFlight` dan `pendingPush`, pengecekan `desiredSize` untuk membersihkan subscriber lambat atau tertutup, serta `fs.watch` read-only ber-debounce (`~150` ms) pada workspace, definisi agent, direktori runtime, dan `brain/` (dengan fallback non-rekursif). Seluruh interval dan watcher dihentikan otomatis saat jumlah klien kembali ke `0`.
+| `generatedAt` | Server UTC ISO-8601 timestamp when snapshot was built | Always populated |
+| `timezone` | Validated `APP_TIMEZONE` IANA string | `null` |
+| `connection` | Directory checks on `WORKSPACE_MOUNT_PATH` and `RUNTIME_MOUNT_PATH` | `disconnected`, `partial`, or `empty` with factual message |
+| `workspaceFolders` | Non-hidden folders under `WORKSPACE_MOUNT_PATH` enriched with Git and activity status | `[]` |
+| `agents` | `.agents/agents/*` (or observed fallback) merged with runtime activities | `[]` (or status `"idle"`) |
+| `ephemeralSubagents` | Active non-permanent or parallel extra subagent instances | `[]` |
+| `telemetry` | Aggregate agent counts, folder count, total tokens, average progress, connection summary | `null` for unavailable metrics |
+| `tokenUsage` | `PLANNER_RESPONSE` token totals (`input + cacheRead + output`), `cacheHitRatio`, `modelBreakdown`, `activeSessionId`, `activeSessionTitle`, `activeConversationCount` | `available: false`, `series: []`, `cacheHitRatio: null`, `modelBreakdown: []`, `activeSessionId: null` |
+| `progress` | `DONE / totalSteps` ratio per recent `transcript.jsonl` (`WAITING` capped at `95%` when waiting on child subagents) | `available: false`, `items: []` |
+| `logs` | Structured, redacted entries from recent `transcript.jsonl` files | `available: false`, `entries: []` |
+| `history` | Recent entries from `history.jsonl` | `available: false`, `entries: []` |
+| `workspaceActivities` | Unified folder, Git, docs, and trash activity entries | `available: false`, `entries: []` |
+| `workflowCycle` | Generic workflow state (`Idle`, `Active`, `Delegating`, `Waiting Input`, `Error`) | `{ active: false, currentStage: "idle", stageNumber: 0, ... }` |
+| `activeChecklist` | Latest `update_steps` tool call in recent transcripts | `null` |
+| `activeTaskTitle` | Primary/fallback session title from `conversation_summaries.db` or non-slash `history.jsonl` | `null` |
+| `delegationTree` | Up to `40` prioritized parent-child conversation nodes with step latency | `[]` |
+| `pendingFeedback` | Active `ask_question` or `*.metadata.json` (`requestFeedback: true`) state | `{ active: false, reason: null, updatedAt: null }` |

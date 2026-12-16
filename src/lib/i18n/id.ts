@@ -1,3 +1,4 @@
+import { DOCS_ID } from "@/lib/i18n/docsId";
 import type { I18nDictionary } from "@/lib/i18n/types";
 
 /**
@@ -615,29 +616,7 @@ export const ID_DICTIONARY: I18nDictionary = {
     requestTimeout: "Permintaan snapshot runtime melebihi batas waktu.",
     networkFetchError: "Gagal memuat data runtime dari server backend.",
   },
-  docs: {
-    page: {
-      title: "Docs",
-      subtitle: "Dokumentasi operasional dan referensi AGY Visual Office.",
-    },
-    navTitle: "Bagian Dokumentasi",
-    searchPlaceholder: "Cari dokumentasi...",
-    searchAriaLabel: "Cari dokumentasi",
-    emptySearch: "Tidak ditemukan bagian dokumentasi yang sesuai dengan kata kunci.",
-    tocTitle: "Di Halaman Ini",
-    lastUpdatedLabel: "Terakhir Diperbarui",
-    sourceLabel: "File Sumber",
-    loadingError: "Gagal memuat konten dokumentasi.",
-    notFoundTitle: "Dokumen Tidak Ditemukan",
-    notFoundDescription: "Halaman dokumentasi yang diminta tidak tersedia.",
-    sections: {
-      overview: "Ringkasan",
-      architecture: "Arsitektur",
-      workflow: "Alur Kerja",
-      operations: "Operasional",
-      reference: "Referensi",
-    },
-  },
+  docs: DOCS_ID,
   scene3d: {
     errors: {
       webglUnavailable: "WebGL tidak tersedia.",

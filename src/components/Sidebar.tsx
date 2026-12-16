@@ -10,6 +10,7 @@ import { LocaleToggle } from "@/components/LocaleToggle";
 import { useDialogFocusTrap } from "@/components/useDialogFocusTrap";
 import { DASHBOARD_ICONS } from "@/lib/icons";
 import {
+  getDocsNavItem,
   getHistoryNavItem,
   getHomeNavItem,
   getMonitoringNavGroup,
@@ -73,6 +74,7 @@ function SidebarContent({
   const homeNavItem = useMemo(() => getHomeNavItem(t), [t]);
   const monitoringNavGroup = useMemo(() => getMonitoringNavGroup(t), [t]);
   const historyNavItem = useMemo(() => getHistoryNavItem(t), [t]);
+  const docsNavItem = useMemo(() => getDocsNavItem(t), [t]);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto px-4 py-5 pb-6">
@@ -131,10 +133,15 @@ function SidebarContent({
           ))}
         </div>
 
-        <div className="mt-3">
+        <div className="mt-3 flex flex-col gap-1.5">
           <SidebarNavLink
             item={historyNavItem}
             isActive={pathname === historyNavItem.href}
+            onNavigate={onClose}
+          />
+          <SidebarNavLink
+            item={docsNavItem}
+            isActive={pathname === docsNavItem.href || pathname.startsWith(`${docsNavItem.href}/`)}
             onNavigate={onClose}
           />
         </div>

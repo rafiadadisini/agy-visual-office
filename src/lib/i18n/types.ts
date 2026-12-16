@@ -613,6 +613,70 @@ export interface RuntimeDictionary {
 }
 
 /**
+ * Mendefinisikan kategori topik pada halaman dokumentasi operasional.
+ */
+export type DocSectionCategory =
+  | "overview"
+  | "architecture"
+  | "workflow"
+  | "operations"
+  | "reference";
+
+/**
+ * Mendefinisikan blok contoh kode atau perintah terminal yang dapat disalin pada halaman dokumentasi.
+ */
+export interface DocCodeBlock {
+  id: string;
+  title?: string;
+  language: string;
+  code: string;
+}
+
+/**
+ * Mendefinisikan tabel referensi terstruktur pada sub-bagian dokumentasi.
+ */
+export interface DocTable {
+  caption: string;
+  headers: readonly string[];
+  rows: readonly (readonly string[])[];
+}
+
+/**
+ * Mendefinisikan item daftar berlabel dan deskripsi faktual pada sub-bagian dokumentasi.
+ */
+export interface DocItem {
+  label: string;
+  detail: string;
+  badge?: string;
+}
+
+/**
+ * Mendefinisikan sub-bagian di dalam satu topik dokumentasi operasional.
+ */
+export interface DocSubsection {
+  id: string;
+  title: string;
+  paragraphs?: readonly string[];
+  items?: readonly DocItem[];
+  table?: DocTable;
+  codeBlocks?: readonly DocCodeBlock[];
+  note?: string;
+}
+
+/**
+ * Mendefinisikan satu topik lengkap pada halaman dokumentasi operasional.
+ */
+export interface DocTopicSection {
+  id: string;
+  navLabel: string;
+  category: DocSectionCategory;
+  title: string;
+  summary: string;
+  sourceFiles: readonly string[];
+  subsections: readonly DocSubsection[];
+}
+
+/**
  * Mendefinisikan namespace kamus untuk halaman dokumentasi operasional pada Fase 6.
  */
 export interface DocsDictionary {
@@ -623,20 +687,24 @@ export interface DocsDictionary {
   navTitle: string;
   searchPlaceholder: string;
   searchAriaLabel: string;
+  clearSearch: string;
+  resetSearchButton: string;
   emptySearch: string;
   tocTitle: string;
+  mobileTocLabel: string;
   lastUpdatedLabel: string;
   sourceLabel: string;
+  sourceFilesLabel: string;
   loadingError: string;
   notFoundTitle: string;
   notFoundDescription: string;
-  sections: {
-    overview: string;
-    architecture: string;
-    workflow: string;
-    operations: string;
-    reference: string;
-  };
+  allCategoriesLabel: string;
+  filterAriaLabel: string;
+  topicsCountTemplate: string;
+  copyCodeAriaTemplate: string;
+  copyFailed: string;
+  sections: Record<DocSectionCategory, string>;
+  topics: readonly DocTopicSection[];
 }
 
 /**

@@ -1,3 +1,4 @@
+import { DOCS_EN } from "@/lib/i18n/docsEn";
 import type { I18nDictionary } from "@/lib/i18n/types";
 
 /**
@@ -601,29 +602,7 @@ export const EN_DICTIONARY: I18nDictionary = {
     requestTimeout: "Runtime snapshot request timed out.",
     networkFetchError: "Failed to load runtime data from the backend server.",
   },
-  docs: {
-    page: {
-      title: "Docs",
-      subtitle: "Operational documentation and reference for AGY Visual Office.",
-    },
-    navTitle: "Documentation Sections",
-    searchPlaceholder: "Search documentation...",
-    searchAriaLabel: "Search documentation",
-    emptySearch: "No documentation sections match your search query.",
-    tocTitle: "On This Page",
-    lastUpdatedLabel: "Last Updated",
-    sourceLabel: "Source File",
-    loadingError: "Failed to load documentation content.",
-    notFoundTitle: "Document Not Found",
-    notFoundDescription: "The requested documentation page is not available.",
-    sections: {
-      overview: "Overview",
-      architecture: "Architecture",
-      workflow: "Workflow",
-      operations: "Operations",
-      reference: "Reference",
-    },
-  },
+  docs: DOCS_EN,
   scene3d: {
     errors: {
       webglUnavailable: "WebGL is unavailable.",

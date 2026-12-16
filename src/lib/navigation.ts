@@ -97,8 +97,20 @@ export function getHistoryNavItem(t: I18nDictionary): NavItem {
   };
 }
 
+/**
+ * Membentuk item navigasi menuju halaman dokumentasi operasional berdasarkan kamus bahasa aktif.
+ */
+export function getDocsNavItem(t: I18nDictionary): NavItem {
+  return {
+    label: t.nav.docs,
+    href: "/docs",
+    icon: DASHBOARD_ICONS.book,
+  };
+}
+
 // Menyediakan ekspor kompatibilitas statis Bahasa Inggris default sebelum komponen UI bermigrasi di Tahap 2.
 export const OFFICE_AREAS: readonly OfficeAreaOption[] = getOfficeAreas(EN_DICTIONARY);
 export const HOME_NAV_ITEM: NavItem = getHomeNavItem(EN_DICTIONARY);
 export const MONITORING_NAV_GROUP: NavGroup = getMonitoringNavGroup(EN_DICTIONARY);
 export const HISTORY_NAV_ITEM: NavItem = getHistoryNavItem(EN_DICTIONARY);
+export const DOCS_NAV_ITEM: NavItem = getDocsNavItem(EN_DICTIONARY);

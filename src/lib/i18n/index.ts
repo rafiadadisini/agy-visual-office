@@ -5,7 +5,13 @@ import type { I18nDictionary, Locale } from "@/lib/i18n/types";
 export type {
   AuthDictionary,
   CommonDictionary,
+  DocCodeBlock,
+  DocItem,
   DocsDictionary,
+  DocSectionCategory,
+  DocSubsection,
+  DocTable,
+  DocTopicSection,
   FloatingDictionary,
   HistoryDictionary,
   HomepageDictionary,
