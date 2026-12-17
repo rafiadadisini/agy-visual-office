@@ -97,9 +97,18 @@ assert_safe_env_target() {
   fi
 }
 
+# Menghapus spasi awal serta akhir teks dan mengubah huruf menjadi huruf kecil secara portabel.
+normalize_text() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value" | tr '[:upper:]' '[:lower:]'
+}
+
 # Memeriksa apakah alamat bind termasuk kategori localhost.
 is_localhost_bind() {
-  local addr="$1"
+  local addr=""
+  addr="$(normalize_text "$1")"
   [[ "$addr" == "127.0.0.1" || "$addr" == "localhost" || "$addr" == "::1" ]]
 }
 
@@ -118,25 +127,27 @@ prompt_with_default() {
   fi
 }
 
-# Meminta konfirmasi ya atau tidak dari pengguna dengan default yang dapat diatur.
+# Meminta konfirmasi ya atau tidak dari pengguna dengan nilai default.
 prompt_yes_no() {
   local label="$1"
-  local default_ans="${2:-n}"
+  local default_ans=""
+  default_ans="$(normalize_text "${2:-n}")"
   local suffix="[y/N]"
   local input=""
 
-  if [[ "$default_ans" == "y" ]]; then
+  if [[ "$default_ans" == "y" || "$default_ans" == "yes" ]]; then
     suffix="[Y/n]"
   fi
 
   while true; do
     read -r -p "$label $suffix: " input
+    input="$(normalize_text "$input")"
     input="${input:-$default_ans}"
     case "$input" in
-      y|Y|yes|YES)
+      y|yes)
         return 0
         ;;
-      n|N|no|NO)
+      n|no)
         return 1
         ;;
       *)
@@ -187,7 +198,8 @@ validate_runtime_prerequisites() {
 
 # Meminta path direktori workspace host dan memvalidasi keberadaan serta keamanannya.
 prompt_workspace_path() {
-  local default_dir="$PWD"
+  local parent_dir="$(dirname "$PROJECT_ROOT")"
+  local default_dir="${parent_dir%/}/dashboard"
   local input=""
   local resolved=""
 
@@ -290,22 +302,25 @@ prompt_timezone() {
   done
 }
 
-# Meminta status aktivasi autentikasi dengan pembatasan khusus localhost.
+# Meminta status aktivasi autentikasi dan memverifikasi konfirmasi keamanan untuk bind non-localhost.
 prompt_auth_enabled() {
   local bind_addr="$1"
   local input=""
 
   while true; do
     input="$(prompt_with_default "Aktifkan autentikasi login (AUTH_ENABLED: true/false)" "true")"
+    input="$(normalize_text "$input")"
     case "$input" in
-      true|TRUE|1|y|Y)
+      true|1|y|yes)
         printf '%s' "true"
         return 0
         ;;
-      false|FALSE|0|n|N)
+      false|0|n|no)
         if ! is_localhost_bind "$bind_addr"; then
-          echo "Kesalahan: AUTH_ENABLED=false hanya diizinkan untuk bind localhost (127.0.0.1, localhost, ::1)." >&2
-          continue
+          echo "Peringatan keamanan: Menonaktifkan autentikasi pada alamat non-localhost ($bind_addr) berisiko mengekspos layanan tanpa proteksi login." >&2
+          if ! prompt_yes_no "Tetap nonaktifkan autentikasi login pada alamat bind '$bind_addr'?" "n"; then
+            continue
+          fi
         fi
         printf '%s' "false"
         return 0

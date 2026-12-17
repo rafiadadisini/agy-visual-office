@@ -3,7 +3,6 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { directoryExists, getWorkspaceMountPath, isRealPathInsideRoot } from "./format";
 import { getRuntimeConfig } from "./runtimeConfig";
-import type { RuntimeObservation } from "./runtimeReaders";
 import { redactSensitiveText } from "./runtimeTranscriptHelpers";
 import { createTtlCache } from "./ttlCache";
 import type { AgentHierarchyTier } from "./types";
@@ -226,99 +225,24 @@ async function loadAgentDefinitions(workspacePath: string): Promise<AgentDefinit
   return { hasDirectoryDefinitions, definitions };
 }
 
-/**
- * Mengubah pengenal slug agent observasi menjadi label nama yang rapi untuk tampilan workspace generik.
- */
-function formatObservedAgentName(agentId: string): string {
-  if (agentId === "coordinator-agent") return "Main Agent";
-  const parts = agentId.split(/[-_]+/).filter(Boolean);
-  if (parts.length === 0) return agentId;
-  return parts.map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
-}
+const DEFAULT_MAIN_AGENT_DEFINITION: AgentDefinition = {
+  id: "coordinator-agent",
+  name: "Main Agent",
+  nickname: null,
+  role: "Primary Antigravity workspace agent",
+  tier: "utama",
+};
 
 /**
- * Membentuk daftar AgentDefinition secara faktual dari observasi runtime ketika direktori .agents/agents tidak ditemukan atau kosong.
+ * Membentuk daftar berisi tepat satu definisi agent utama saat direktori .agents/agents tidak ditemukan atau kosong.
  */
-export function buildObservedAgentDefinitions(
-  observation: RuntimeObservation,
+export function buildMainAgentOnlyDefinition(
   existingDefinitions: readonly AgentDefinition[] = [],
 ): AgentDefinition[] {
-  const byId = new Map<string, AgentDefinition>();
-
-  for (const existing of existingDefinitions) {
-    byId.set(existing.id, existing);
-  }
-
-  for (const [agentId, activity] of observation.agentActivities.entries()) {
-    if (byId.has(agentId)) continue;
-    if (agentId === "coordinator-agent") {
-      byId.set(agentId, {
-        id: agentId,
-        name: "Main Agent",
-        nickname: null,
-        role: "Primary Antigravity workspace agent",
-        tier: "utama",
-      });
-      continue;
-    }
-
-    const rawRole = activity.discoveredRole?.trim() || "Observed Antigravity runtime agent";
-    const role = redactSensitiveText(rawRole);
-    byId.set(agentId, {
-      id: agentId,
-      name: formatObservedAgentName(agentId),
-      nickname: null,
-      role,
-      tier: resolveAgentTier(agentId, role),
-    });
-  }
-
-  for (const subagent of observation.ephemeralSubagents) {
-    const agentId = subagent.agentType.trim();
-    if (!agentId) continue;
-    const rawRole = subagent.role?.trim() || "Observed Antigravity subagent";
-    const role = redactSensitiveText(rawRole);
-    const existing = byId.get(agentId);
-    if (existing) {
-      if (existing.role === "Observed Antigravity runtime agent" && subagent.role?.trim()) {
-        byId.set(agentId, { ...existing, role, tier: resolveAgentTier(agentId, role) });
-      }
-      continue;
-    }
-    byId.set(agentId, {
-      id: agentId,
-      name: formatObservedAgentName(agentId),
-      nickname: null,
-      role,
-      tier: resolveAgentTier(agentId, role),
-    });
-  }
-
-  for (const node of observation.delegationTree) {
-    const agentId = node.agentId.trim();
-    if (!agentId || agentId === "subagent" || byId.has(agentId)) continue;
-    if (agentId === "coordinator-agent") {
-      byId.set(agentId, {
-        id: agentId,
-        name: "Main Agent",
-        nickname: null,
-        role: "Primary Antigravity workspace agent",
-        tier: "utama",
-      });
-      continue;
-    }
-    byId.set(agentId, {
-      id: agentId,
-      name: formatObservedAgentName(agentId),
-      nickname: null,
-      role: "Observed Antigravity session agent",
-      tier: resolveAgentTier(agentId, ""),
-    });
-  }
-
-  return Array.from(byId.values()).sort(
-    (a, b) => TIER_PRIORITY[a.tier] - TIER_PRIORITY[b.tier] || a.id.localeCompare(b.id),
-  );
+  const existingCoordinator = existingDefinitions.find((item) => item.id === "coordinator-agent");
+  return existingCoordinator
+    ? [{ ...existingCoordinator, tier: "utama" }]
+    : [{ ...DEFAULT_MAIN_AGENT_DEFINITION }];
 }
 
 const cachedReadAgentDefinitions = createTtlCache(

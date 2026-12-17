@@ -124,6 +124,11 @@ export interface HomepageDictionary {
   hideFloatingMenus: string;
   canvasWorkingFallback: string;
   canvasDisconnectedFallback: string;
+  agentsMissingWarning: {
+    title: string;
+    description: string;
+    dismissAriaLabel: string;
+  };
   status: {
     connectingTitle: string;
     connectingDescription: string;

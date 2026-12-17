@@ -1,12 +1,17 @@
 import { isIP } from "node:net";
 
 const MAX_LOGIN_ATTEMPTS = 5;
+export const MAX_IP_LOGIN_ATTEMPTS = 25;
 const LOGIN_WINDOW_MS = 60_000;
 const MAX_RATE_LIMIT_ENTRIES = 1024;
+const MAX_SCRYPT_CONCURRENCY_PER_KEY = 1;
+const MAX_SCRYPT_CONCURRENCY_GLOBAL = 4;
+const CONCURRENCY_RETRY_AFTER_SECONDS = 1;
 
 interface RateLimitEntry {
   failures: number;
   resetAtMs: number;
+  maxAttempts: number;
 }
 
 /**
@@ -18,6 +23,8 @@ export interface RateLimitStatus {
 }
 
 const attemptStore = new Map<string, RateLimitEntry>();
+const inFlightScryptKeys = new Map<string, number>();
+let globalInFlightScryptCount = 0;
 
 /**
  * Menghapus entri pembatasan yang sudah melewati jendela waktu untuk menjaga penggunaan memori tetap terkendali.
@@ -38,35 +45,73 @@ function isValidIpAddress(value: string): boolean {
 }
 
 /**
- * Mencari kunci entri non-lockout terlama pada peta pembatasan untuk digusur saat kapasitas penuh.
+ * Mencari kunci entri non-lockout terlama pada peta pembatasan untuk digusur terlebih dahulu saat kapasitas penuh.
  */
 function findOldestNonLockoutKey(): string | null {
   for (const [key, entry] of attemptStore.entries()) {
-    if (entry.failures < MAX_LOGIN_ATTEMPTS) return key;
+    if (entry.failures < entry.maxAttempts) return key;
   }
   return null;
 }
 
 /**
- * Mengembalikan durasi tunggu aman dalam detik apabila seluruh entri peta pembatasan sedang berstatus lockout.
+ * Menggusur entri non-lockout terlama, atau entri lockout terlama apabila seluruh entri berstatus lockout.
  */
-function getLockoutFallbackRetrySeconds(nowMs: number): number {
-  const oldestEntry = attemptStore.values().next().value;
-  return oldestEntry
-    ? Math.max(1, Math.ceil((oldestEntry.resetAtMs - nowMs) / 1000))
-    : Math.ceil(LOGIN_WINDOW_MS / 1000);
+function evictOldestEntry(): void {
+  const nonLockoutKey = findOldestNonLockoutKey();
+  if (nonLockoutKey !== null) {
+    attemptStore.delete(nonLockoutKey);
+    return;
+  }
+  const oldestKey = attemptStore.keys().next().value;
+  if (oldestKey !== undefined) {
+    attemptStore.delete(oldestKey);
+  }
 }
 
 /**
- * Mengelola kapasitas peta pembatasan dengan menggusur entri non-lockout terlama dan menolak penambahan jika seluruh entri berstatus lockout.
+ * Mengelola kapasitas peta pembatasan dengan eviksi terkendali agar klien sah baru tetap dapat dilayani.
  */
-function enforceMaxMapSize(): boolean {
+function enforceMaxMapSize(): void {
   while (attemptStore.size >= MAX_RATE_LIMIT_ENTRIES) {
-    const evictableKey = findOldestNonLockoutKey();
-    if (evictableKey === null) return false;
-    attemptStore.delete(evictableKey);
+    const sizeBefore = attemptStore.size;
+    evictOldestEntry();
+    if (attemptStore.size >= sizeBefore) break;
   }
-  return true;
+}
+
+/**
+ * Menyimpan atau memperbarui urutan entri pembatasan laju pada peta memori.
+ */
+function writeAttemptEntry(
+  clientKey: string,
+  failures: number,
+  resetAtMs: number,
+  maxAttempts: number,
+): void {
+  attemptStore.delete(clientKey);
+  attemptStore.set(clientKey, { failures, resetAtMs, maxAttempts });
+}
+
+/**
+ * Menghitung sisa waktu tunggu pembatasan laju dalam satuan detik minimal satu detik.
+ */
+function calculateRetryAfterSeconds(resetAtMs: number, nowMs: number): number {
+  return Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+}
+
+/**
+ * Membentuk kunci bucket pembatasan laju berbasis pengenal IP klien.
+ */
+export function buildIpRateLimitKey(clientIp: string): string {
+  return `ip:${clientIp}`;
+}
+
+/**
+ * Membentuk kunci bucket pembatasan laju berbasis kombinasi pengenal IP klien dan username ternormalisasi.
+ */
+export function buildUserRateLimitKey(clientIp: string, username: string): string {
+  return `bucket:${clientIp}:${username.trim().toLowerCase()}`;
 }
 
 /**
@@ -94,49 +139,71 @@ export function getClientIdentifier(request: Request): string {
 /**
  * Memeriksa apakah klien saat ini masih diizinkan mencoba login atau sedang dalam masa tunggu rate limit.
  */
-export function checkLoginRateLimit(clientKey: string, nowMs: number = Date.now()): RateLimitStatus {
+export function checkLoginRateLimit(
+  clientKey: string,
+  nowMs: number = Date.now(),
+  maxAttempts: number = MAX_LOGIN_ATTEMPTS,
+): RateLimitStatus {
   pruneExpiredEntries(nowMs);
   const existing = attemptStore.get(clientKey);
   if (!existing) {
     return { allowed: true, retryAfterSeconds: 0 };
   }
 
-  if (existing.failures >= MAX_LOGIN_ATTEMPTS && nowMs < existing.resetAtMs) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAtMs - nowMs) / 1000));
-    return { allowed: false, retryAfterSeconds };
+  if (existing.failures >= maxAttempts && nowMs < existing.resetAtMs) {
+    return { allowed: false, retryAfterSeconds: calculateRetryAfterSeconds(existing.resetAtMs, nowMs) };
   }
 
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
 /**
- * Mencatat satu percobaan login gagal ke penyimpanan memori sementara dan menolak entri baru ketika peta dipenuhi lockout aktif.
+ * Memeriksa batas sekaligus mereservasikan satu slot percobaan login secara sinkron sebelum operasi asinkron scrypt.
  */
-export function recordLoginFailure(clientKey: string, nowMs: number = Date.now()): RateLimitStatus {
+export function reserveLoginAttempt(
+  clientKey: string,
+  nowMs: number = Date.now(),
+  maxAttempts: number = MAX_LOGIN_ATTEMPTS,
+): RateLimitStatus {
   pruneExpiredEntries(nowMs);
   const existing = attemptStore.get(clientKey);
 
   if (!existing || nowMs >= existing.resetAtMs) {
-    if (!enforceMaxMapSize()) {
-      return { allowed: false, retryAfterSeconds: getLockoutFallbackRetrySeconds(nowMs) };
-    }
-    attemptStore.set(clientKey, {
-      failures: 1,
-      resetAtMs: nowMs + LOGIN_WINDOW_MS,
-    });
+    enforceMaxMapSize();
+    writeAttemptEntry(clientKey, 1, nowMs + LOGIN_WINDOW_MS, maxAttempts);
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  if (existing.failures >= maxAttempts) {
+    return { allowed: false, retryAfterSeconds: calculateRetryAfterSeconds(existing.resetAtMs, nowMs) };
+  }
+
+  writeAttemptEntry(clientKey, existing.failures + 1, existing.resetAtMs, maxAttempts);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+/**
+ * Mencatat satu percobaan login gagal ke penyimpanan memori sementara dengan eviksi terkendali saat kapasitas penuh.
+ */
+export function recordLoginFailure(
+  clientKey: string,
+  nowMs: number = Date.now(),
+  maxAttempts: number = MAX_LOGIN_ATTEMPTS,
+): RateLimitStatus {
+  pruneExpiredEntries(nowMs);
+  const existing = attemptStore.get(clientKey);
+
+  if (!existing || nowMs >= existing.resetAtMs) {
+    enforceMaxMapSize();
+    writeAttemptEntry(clientKey, 1, nowMs + LOGIN_WINDOW_MS, maxAttempts);
     return { allowed: true, retryAfterSeconds: 0 };
   }
 
   const nextFailures = existing.failures + 1;
-  attemptStore.delete(clientKey);
-  attemptStore.set(clientKey, {
-    failures: nextFailures,
-    resetAtMs: existing.resetAtMs,
-  });
+  writeAttemptEntry(clientKey, nextFailures, existing.resetAtMs, maxAttempts);
 
-  if (nextFailures >= MAX_LOGIN_ATTEMPTS) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAtMs - nowMs) / 1000));
-    return { allowed: false, retryAfterSeconds };
+  if (nextFailures >= maxAttempts) {
+    return { allowed: false, retryAfterSeconds: calculateRetryAfterSeconds(existing.resetAtMs, nowMs) };
   }
 
   return { allowed: true, retryAfterSeconds: 0 };
@@ -147,4 +214,36 @@ export function recordLoginFailure(clientKey: string, nowMs: number = Date.now()
  */
 export function resetLoginRateLimit(clientKey: string): void {
   attemptStore.delete(clientKey);
+}
+
+/**
+ * Mencoba mengambil slot konkurensi scrypt per kunci bucket dan secara global sebelum verifikasi kata sandi.
+ */
+export function tryAcquireScryptSlot(bucketKey: string): RateLimitStatus {
+  const keyCount = inFlightScryptKeys.get(bucketKey) ?? 0;
+  if (
+    keyCount >= MAX_SCRYPT_CONCURRENCY_PER_KEY ||
+    globalInFlightScryptCount >= MAX_SCRYPT_CONCURRENCY_GLOBAL
+  ) {
+    return { allowed: false, retryAfterSeconds: CONCURRENCY_RETRY_AFTER_SECONDS };
+  }
+
+  inFlightScryptKeys.set(bucketKey, keyCount + 1);
+  globalInFlightScryptCount += 1;
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+/**
+ * Melepas slot konkurensi scrypt per kunci bucket dan secara global setelah verifikasi kata sandi selesai.
+ */
+export function releaseScryptSlot(bucketKey: string): void {
+  const keyCount = inFlightScryptKeys.get(bucketKey) ?? 0;
+  if (keyCount > 1) {
+    inFlightScryptKeys.set(bucketKey, keyCount - 1);
+  } else if (keyCount === 1) {
+    inFlightScryptKeys.delete(bucketKey);
+  }
+  if (globalInFlightScryptCount > 0) {
+    globalInFlightScryptCount -= 1;
+  }
 }

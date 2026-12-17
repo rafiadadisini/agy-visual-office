@@ -1,5 +1,5 @@
 import {
-  buildObservedAgentDefinitions,
+  buildMainAgentOnlyDefinition,
   readAgentDefinitionsWithMeta,
 } from "./agentDefinitions";
 import { getRuntimeMountPath, getWorkspaceMountPath } from "./format";
@@ -124,18 +124,20 @@ export function resolveWorkflowCycleState(
 }
 
 /**
- * Menentukan status koneksi jujur berdasarkan ketersediaan mount workspace, mount runtime, dan keberadaan data.
+ * Menentukan status koneksi jujur berdasarkan ketersediaan mount workspace, mount runtime, direktori agent, dan keberadaan data.
  */
 function buildConnectionStatus(
   workspaceMounted: boolean,
   runtimeMounted: boolean,
   hasAnyData: boolean,
+  agentsDirectoryFound: boolean,
 ): RuntimeConnection {
   if (!workspaceMounted && !runtimeMounted) {
     return {
       status: "disconnected",
       workspaceMounted: false,
       runtimeMounted: false,
+      agentsDirectoryFound,
       message: "Mount workspace dan runtime Antigravity tidak terdeteksi pada kontainer.",
     };
   }
@@ -145,6 +147,7 @@ function buildConnectionStatus(
       status: "partial",
       workspaceMounted,
       runtimeMounted,
+      agentsDirectoryFound,
       message: `Koneksi parsial: mount ${missing} tidak tersedia pada kontainer.`,
     };
   }
@@ -153,6 +156,7 @@ function buildConnectionStatus(
       status: "empty",
       workspaceMounted: true,
       runtimeMounted: true,
+      agentsDirectoryFound,
       message: "Kedua mount terhubung, namun belum ada data folder kerja maupun aktivitas runtime.",
     };
   }
@@ -160,6 +164,7 @@ function buildConnectionStatus(
     status: "connected",
     workspaceMounted: true,
     runtimeMounted: true,
+    agentsDirectoryFound,
     message: "Terhubung langsung ke mount workspace dan runtime Antigravity secara read-only.",
   };
 }
@@ -194,7 +199,10 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
   );
   const definitions = definitionMeta.hasDirectoryDefinitions
     ? definitionMeta.definitions
-    : buildObservedAgentDefinitions(observation, definitionMeta.definitions);
+    : buildMainAgentOnlyDefinition(definitionMeta.definitions);
+  const ephemeralSubagents = definitionMeta.hasDirectoryDefinitions
+    ? observation.ephemeralSubagents
+    : [];
 
   const agents: RuntimeAgent[] = definitions.map((def) => {
     const observed = observation.agentActivities.get(def.id);
@@ -280,29 +288,36 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
     workspacePath,
     folderResult,
     agents,
-    observation.ephemeralSubagents,
+    ephemeralSubagents,
     now,
     observation.workspaceToolEvents,
   );
   const workflowCycle = resolveWorkflowCycleState(
     agents,
-    observation.ephemeralSubagents,
+    ephemeralSubagents,
     observation.pendingFeedback,
     now.getTime(),
     getRuntimeConfig().activeWindowMs,
   );
 
+  const hasRegisteredAgents = definitionMeta.hasDirectoryDefinitions && agents.length > 0;
   const hasAnyData =
     enrichment.folders.length > 0 ||
-    agents.length > 0 ||
-    observation.ephemeralSubagents.length > 0 ||
+    hasRegisteredAgents ||
+    observation.agentActivities.size > 0 ||
+    ephemeralSubagents.length > 0 ||
     tokenAvailable ||
     progressAvailable ||
     logsAvailable ||
     historyAvailable ||
     enrichment.activities.entries.length > 0;
 
-  const connection = buildConnectionStatus(folderResult.mounted, observation.mounted, hasAnyData);
+  const connection = buildConnectionStatus(
+    folderResult.mounted,
+    observation.mounted,
+    hasAnyData,
+    definitionMeta.hasDirectoryDefinitions,
+  );
 
   return {
     generatedAt: now.toISOString(),
@@ -310,7 +325,7 @@ export async function getRuntimeSnapshot(): Promise<RuntimeSnapshot> {
     connection,
     workspaceFolders: enrichment.folders,
     agents,
-    ephemeralSubagents: observation.ephemeralSubagents,
+    ephemeralSubagents,
     telemetry: {
       totalAgents: agents.length,
       activeAgents,

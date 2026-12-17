@@ -1,13 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   AUTH_COOKIE_NAME,
+  MAX_IP_LOGIN_ATTEMPTS,
+  buildIpRateLimitKey,
+  buildUserRateLimitKey,
   checkLoginRateLimit,
   createSessionToken,
   getAuthConfig,
   getClientIdentifier,
   isHttpsRequest,
-  recordLoginFailure,
+  releaseScryptSlot,
+  reserveLoginAttempt,
   resetLoginRateLimit,
+  tryAcquireScryptSlot,
 } from "@/lib/auth";
 import { verifyPassword, verifyUsernameConstantTime } from "@/lib/auth/password";
 
@@ -37,6 +42,15 @@ function buildLoginErrorResponse(
   extraHeaders: Record<string, string> = {},
 ): NextResponse {
   return buildJsonResponse({ error, errorCode }, status, extraHeaders);
+}
+
+/**
+ * Membangun respons pembatasan laju HTTP 429 standar beserta header Retry-After.
+ */
+function buildRateLimitedResponse(message: string, retryAfterSeconds: number): NextResponse {
+  return buildLoginErrorResponse(message, "RATE_LIMITED", 429, {
+    "Retry-After": String(retryAfterSeconds),
+  });
 }
 
 /**
@@ -82,7 +96,7 @@ async function parseLoginBody(
 }
 
 /**
- * Menangani permintaan POST /api/auth/login dengan validasi fail-closed, pembatasan laju, dan penerbitan cookie sesi.
+ * Menangani permintaan POST /api/auth/login dengan isolasi bucket per IP dan username, pembatasan konkurensi scrypt, dan penerbitan cookie sesi.
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const config = getAuthConfig();
@@ -98,15 +112,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const clientKey = getClientIdentifier(request);
-  const rateLimit = checkLoginRateLimit(clientKey);
-  if (!rateLimit.allowed) {
-    return buildLoginErrorResponse(
-      "Too many failed login attempts. Please try again later.",
-      "RATE_LIMITED",
-      429,
-      { "Retry-After": String(rateLimit.retryAfterSeconds) },
-    );
+  const clientIp = getClientIdentifier(request);
+  const ipRateKey = clientIp !== "direct" ? buildIpRateLimitKey(clientIp) : null;
+  if (ipRateKey) {
+    const ipRateLimit = checkLoginRateLimit(ipRateKey, Date.now(), MAX_IP_LOGIN_ATTEMPTS);
+    if (!ipRateLimit.allowed) {
+      return buildRateLimitedResponse(
+        "Too many failed login attempts. Please try again later.",
+        ipRateLimit.retryAfterSeconds,
+      );
+    }
   }
 
   const credentials = await parseLoginBody(request);
@@ -118,18 +133,51 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const isUsernameValid = verifyUsernameConstantTime(credentials.username, config.username);
-  const isPasswordValid = await verifyPassword(credentials.password, config.passwordHash);
-  if (!isUsernameValid || !isPasswordValid) {
-    const updatedLimit = recordLoginFailure(clientKey);
-    if (!updatedLimit.allowed) {
-      return buildLoginErrorResponse(
+  const bucketKey = buildUserRateLimitKey(clientIp, credentials.username);
+  const userRateLimit = checkLoginRateLimit(bucketKey);
+  if (!userRateLimit.allowed) {
+    return buildRateLimitedResponse(
+      "Too many failed login attempts. Please try again later.",
+      userRateLimit.retryAfterSeconds,
+    );
+  }
+
+  const scryptSlot = tryAcquireScryptSlot(bucketKey);
+  if (!scryptSlot.allowed) {
+    return buildRateLimitedResponse(
+      "Too many concurrent login attempts. Please try again shortly.",
+      scryptSlot.retryAfterSeconds,
+    );
+  }
+
+  let isUsernameValid = false;
+  let isPasswordValid = false;
+  try {
+    // Mencatat reservasi slot percobaan secara sinkron sebelum operasi asinkron scrypt.
+    const reservation = reserveLoginAttempt(bucketKey);
+    if (!reservation.allowed) {
+      return buildRateLimitedResponse(
         "Too many failed login attempts. Please try again later.",
-        "RATE_LIMITED",
-        429,
-        { "Retry-After": String(updatedLimit.retryAfterSeconds) },
+        reservation.retryAfterSeconds,
       );
     }
+    if (ipRateKey) {
+      const ipReservation = reserveLoginAttempt(ipRateKey, Date.now(), MAX_IP_LOGIN_ATTEMPTS);
+      if (!ipReservation.allowed) {
+        return buildRateLimitedResponse(
+          "Too many failed login attempts. Please try again later.",
+          ipReservation.retryAfterSeconds,
+        );
+      }
+    }
+
+    isUsernameValid = verifyUsernameConstantTime(credentials.username, config.username);
+    isPasswordValid = await verifyPassword(credentials.password, config.passwordHash);
+  } finally {
+    releaseScryptSlot(bucketKey);
+  }
+
+  if (!isUsernameValid || !isPasswordValid) {
     return buildLoginErrorResponse(
       "Invalid username or password.",
       "INVALID_CREDENTIALS",
@@ -137,7 +185,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  resetLoginRateLimit(clientKey);
+  resetLoginRateLimit(bucketKey);
+  if (ipRateKey) {
+    resetLoginRateLimit(ipRateKey);
+  }
+
   const token = await createSessionToken(config.username, config.secret, config.ttlSeconds);
   if (!token) {
     return buildLoginErrorResponse(

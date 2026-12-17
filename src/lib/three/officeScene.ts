@@ -13,11 +13,11 @@ import { createDekorasi, type DekorasiSystem } from "@/lib/three/dekorasi";
 import { applyLandscapeTheme, createLandscape } from "@/lib/three/landscape";
 import { createPropertiSystem, type PropertiSystem } from "@/lib/three/properti";
 import { type CameraRig, createCameraRig } from "@/lib/three/scene/cameraRig";
-import { MAX_PIXEL_RATIO } from "@/lib/three/scene/constants";
 import {
   createSceneInputHandlers,
   type SceneInputHandlers,
 } from "@/lib/three/scene/inputHandlers";
+import { detectClientRenderProfile } from "@/lib/three/scene/performanceProfile";
 import { createSceneRaycaster } from "@/lib/three/scene/raycast";
 import type {
   CameraTourMode,
@@ -79,10 +79,12 @@ export function createOfficeSceneController(
   const overview = AREA_CAMERA_PRESETS.overview;
   camera.position.set(...overview.position);
 
+  const initialProfile = detectClientRenderProfile();
+
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: initialProfile.antialias,
       powerPreference: "low-power",
     });
   } catch (error) {
@@ -90,6 +92,8 @@ export function createOfficeSceneController(
     const detail = error instanceof Error ? error.message : sceneErrors.webglUnavailable;
     throw new Error(formatTemplate(sceneErrors.webglInitFailedTemplate, { detail }));
   }
+
+  const renderProfile = detectClientRenderProfile(renderer.getContext());
 
   let controls: OrbitControls | null = null;
   let propertiSystem: PropertiSystem | null = null;
@@ -161,12 +165,14 @@ export function createOfficeSceneController(
   let lastWorkingDeskVersion: number | null = null;
   let lastWorkingAtDeskKey: string | null = null;
   const clock = new THREE.Clock();
+  const minFrameIntervalMs = 1000 / renderProfile.targetFps;
+  let lastRenderTimestampMs = 0;
 
   let landscapeLighting: ReturnType<typeof createLandscape>["lighting"];
   let areasGroup: THREE.Group;
 
   try {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderProfile.maxPixelRatio));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -276,6 +282,17 @@ export function createOfficeSceneController(
       if (isDisposed || isContextLost || document.hidden) {
         return;
       }
+
+      const nowMs = performance.now();
+      if (
+        renderProfile.targetFps < 60 &&
+        lastRenderTimestampMs > 0 &&
+        nowMs - lastRenderTimestampMs < minFrameIntervalMs
+      ) {
+        frameId = window.requestAnimationFrame(animate);
+        return;
+      }
+      lastRenderTimestampMs = nowMs;
       frameId = window.requestAnimationFrame(animate);
 
       const delta = THREE.MathUtils.clamp(clock.getDelta(), 0, 0.1);
@@ -322,7 +339,7 @@ export function createOfficeSceneController(
       const nextHeight = Math.max(container.clientHeight, 1);
       camera.aspect = nextWidth / nextHeight;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderProfile.maxPixelRatio));
       renderer.setSize(nextWidth, nextHeight);
     };
 
@@ -342,6 +359,7 @@ export function createOfficeSceneController(
     handleWebGLContextRestored = (): void => {
       isContextLost = false;
       options.onContextStatusChange?.(false);
+      lastRenderTimestampMs = 0;
       clock.getDelta();
       scheduleNextFrame();
     };
@@ -358,6 +376,7 @@ export function createOfficeSceneController(
         }
         return;
       }
+      lastRenderTimestampMs = 0;
       clock.getDelta();
       scheduleNextFrame();
     };

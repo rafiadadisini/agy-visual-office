@@ -8,6 +8,10 @@ services:
       args:
         APP_UID: ${APP_UID:-1000}
         APP_GID: ${APP_GID:-1000}
+        BUILD_WORKERS: ${BUILD_WORKERS:-1}
+        BUILD_NODE_HEAP_MB: ${BUILD_NODE_HEAP_MB:-1536}
+        BUILD_NATIVE_THREADS: ${BUILD_NATIVE_THREADS:-1}
+        BUILD_UV_THREADS: ${BUILD_UV_THREADS:-2}
     container_name: agy-visual-office
     restart: unless-stopped
     # Memuat file konfigurasi lingkungan opsional tanpa menghentikan proses jika file belum tersedia
@@ -16,9 +20,10 @@ services:
         required: false
     # Menyerahkan penanganan PID 1 sepenuhnya ke tini pada Dockerfile untuk menghindari double init
     stop_grace_period: 15s
-    cpus: "4"
-    mem_limit: "2g"
-    pids_limit: 128
+    # Menerapkan batas alokasi CPU, memori, dan jumlah proses kontainer dari variabel lingkungan dengan nilai default aman
+    cpus: "${DOCKER_CPUS:-2}"
+    mem_limit: "${DOCKER_MEM_LIMIT:-1536m}"
+    pids_limit: ${DOCKER_PIDS_LIMIT:-128}
     read_only: true
     cap_drop:
       - ALL
@@ -27,12 +32,12 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=${APP_UID:-1000},gid=${APP_GID:-1000},mode=0700
       - /app/.next/cache:rw,noexec,nosuid,nodev,size=64m,uid=${APP_UID:-1000},gid=${APP_GID:-1000},mode=0755
-    # Mengatur binding alamat IP layanan ke 127.0.0.1 (localhost-only) secara default dan menganjurkan pemakaian 0.0.0.0 hanya di belakang reverse proxy HTTPS apabila layanan diakses dari jaringan eksternal
+    # Mengikat alamat IP layanan ke 0.0.0.0 secara default saat BIND_ADDRESS kosong serta mendukung override BIND_ADDRESS seperti 127.0.0.1 untuk akses lokal
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8888}:8888"
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8888}:8888"
     # Mempertahankan mount root workspace dan runtime dalam mode read-only untuk pemindaian folder kerja dinamis serta file SQLite WAL/SHM
     volumes:
-      - ${HOST_WORKSPACE_PATH:-./workspace}:/host/workspace:ro
+      - ${HOST_WORKSPACE_PATH:-../dashboard}:/host/workspace:ro
       - ${HOST_RUNTIME_PATH:-./.gemini/antigravity-cli}:/host/antigravity-cli:ro
     environment:
       - NODE_ENV=production
@@ -46,6 +51,12 @@ services:
       - AUTH_PASSWORD_HASH=${AUTH_PASSWORD_HASH:-}
       - AUTH_SECRET=${AUTH_SECRET:-}
       - TRUST_PROXY=${TRUST_PROXY:-false}
+      - PERFORMANCE_PROFILE=${PERFORMANCE_PROFILE:-auto}
+      - RUNTIME_STREAM_INTERVAL_MS=${RUNTIME_STREAM_INTERVAL_MS:-}
+      - RUNTIME_CACHE_TTL_MS=${RUNTIME_CACHE_TTL_MS:-}
+      - RUNTIME_MAX_RECENT_BRAINS=${RUNTIME_MAX_RECENT_BRAINS:-}
+      - RUNTIME_GIT_CACHE_TTL_MS=${RUNTIME_GIT_CACHE_TTL_MS:-}
+      - RUNTIME_WATCH_DEBOUNCE_MS=${RUNTIME_WATCH_DEBOUNCE_MS:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8888/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s

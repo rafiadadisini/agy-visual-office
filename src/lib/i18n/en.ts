@@ -113,6 +113,12 @@ export const EN_DICTIONARY: I18nDictionary = {
     hideFloatingMenus: "Hide Floating Menu",
     canvasWorkingFallback: "Working",
     canvasDisconnectedFallback: "Disconnected",
+    agentsMissingWarning: {
+      title: "Agents directory not found",
+      description:
+        "The .agents/agents/ directory was not found or is empty. Only the main agent is shown. Check your HOST_WORKSPACE_PATH configuration.",
+      dismissAriaLabel: "Dismiss missing agents directory warning",
+    },
     status: {
       connectingTitle: "Connecting to Runtime",
       connectingDescription:

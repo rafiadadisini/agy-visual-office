@@ -55,7 +55,7 @@ export const DOCS_EN: DocsDictionary = {
           id: "quick-start-installers",
           title: "Interactive Installers (Linux, macOS, and Windows)",
           paragraphs: [
-            "The install/ directory provides non-root interactive setup scripts that detect your runtime path ($HOME/.gemini/antigravity-cli on Linux/macOS or %USERPROFILE%\\.gemini\\antigravity-cli on Windows), validate workspace directories, generate scrypt password hashes and AUTH_SECRET, and write .env atomically with restricted permissions.",
+            "The install/ directory provides non-root interactive setup scripts that default HOST_WORKSPACE_PATH to <parent_dir>/dashboard, detect your runtime path ($HOME/.gemini/antigravity-cli on Linux/macOS or %USERPROFILE%\\.gemini\\antigravity-cli on Windows), default BIND_ADDRESS to 127.0.0.1, validate workspace directories, generate scrypt password hashes and AUTH_SECRET, and write .env atomically with restricted permissions.",
           ],
           items: [
             {
@@ -71,9 +71,9 @@ export const DOCS_EN: DocsDictionary = {
                 "Launches install/install.ps1 with -NoProfile -ExecutionPolicy Bypass. Supports -EnvFile <path>, -NoStart, -EnvOnly, and -Help while applying strict NTFS ACLs on .env.",
             },
             {
-              label: "Safety Guardrail",
+              label: "Non-Localhost Auth Guardrail",
               detail:
-                "AUTH_ENABLED=false is permitted only when BIND_ADDRESS targets localhost (127.0.0.1, localhost, or ::1). Symlinked .env targets are rejected.",
+                "AUTH_ENABLED input is normalized (trimmed and lowercased, accepting true/1/y/yes or false/0/n/no). Selecting AUTH_ENABLED=false on a non-localhost BIND_ADDRESS (anything other than 127.0.0.1, localhost, or ::1) displays a security warning and requires explicit [y/N] confirmation. Symlinked or reparse-point .env targets are rejected.",
             },
           ],
           codeBlocks: [
@@ -95,8 +95,8 @@ export const DOCS_EN: DocsDictionary = {
           id: "quick-start-docker",
           title: "Docker Compose Deployment",
           paragraphs: [
-            "Docker Compose runs the container as a non-root user mapped via APP_UID and APP_GID, with read_only: true root filesystem, cap_drop: [ALL], no-new-privileges:true, pids_limit: 128, cpus: 4, mem_limit: 2g, and read-only (:ro) host mounts for workspace and runtime.",
-            "Writable temporary directories are mounted as tmpfs at /tmp (128m) and /app/.next/cache (64m). A built-in healthcheck polls http://127.0.0.1:8888/api/health every 30s.",
+            "Docker Compose runs the container as a non-root user mapped via APP_UID and APP_GID, with read_only: true root filesystem, cap_drop: [ALL], no-new-privileges:true, configurable resource limits (DOCKER_CPUS default 2, DOCKER_MEM_LIMIT default 1536m, DOCKER_PIDS_LIMIT default 128), and read-only (:ro) host mounts for workspace (default ../dashboard) and runtime.",
+            "When BIND_ADDRESS is unset, docker-compose.yaml falls back to 0.0.0.0 (whereas .env.example and the interactive installers default to 127.0.0.1). Writable temporary directories are mounted as tmpfs at /tmp (128m) and /app/.next/cache (64m). A built-in healthcheck polls http://127.0.0.1:8888/api/health every 30s.",
           ],
           codeBlocks: [
             {
@@ -309,7 +309,7 @@ export const DOCS_EN: DocsDictionary = {
       category: "architecture",
       title: "4. Generic Workspace Detection",
       summary:
-        "Automatically detects workspace agents from .agents/agents/ or runtime brain/* observations, classifies Server Area folders, and resolves display timezones.",
+        "Automatically detects workspace agents from .agents/agents/ (showing only the main agent with a UI warning banner when missing or empty), classifies Server Area folders, and resolves display timezones.",
       sourceFiles: [
         "src/lib/runtime/agentDefinitions.ts",
         "src/lib/runtime/workspaceFolders.ts",
@@ -320,10 +320,10 @@ export const DOCS_EN: DocsDictionary = {
       subsections: [
         {
           id: "workspace-agent-detection",
-          title: "Agent Definitions: .agents/agents/ vs Fallback brain/*",
+          title: "Agent Definitions: .agents/agents/ and Primary-Agent-Only Fallback",
           paragraphs: [
-            "readAgentDefinitionsWithMeta checks <WORKSPACE_MOUNT_PATH>/.agents/agents/*/agent.md plus root IDENTITY.md and AGENTS.md for coordinator-agent, verifying via realpath that all files stay inside the workspace root.",
-            "If .agents/agents/ does not exist or contains no definitions, buildObservedAgentDefinitions generates agent definitions automatically from Antigravity runtime observations in brain/* (agentActivities, ephemeralSubagents, and delegationTree), mapping coordinator-agent to 'Main Agent' and formatting observed slug IDs into readable names.",
+            "readAgentDefinitionsWithMeta checks <WORKSPACE_MOUNT_PATH>/.agents/agents/*/agent.md plus root IDENTITY.md and AGENTS.md for coordinator-agent, verifying via realpath that all files stay inside the workspace root and exposing connection.agentsDirectoryFound.",
+            "When .agents/agents/ is missing or empty (agentsDirectoryFound === false), buildMainAgentOnlyDefinition returns only the primary agent (coordinator-agent) and the UI displays a dismissible warning banner advising a HOST_WORKSPACE_PATH check.",
           ],
           items: [
             {
@@ -332,9 +332,9 @@ export const DOCS_EN: DocsDictionary = {
                 "Assigns each agent to utama, orkestrator, pengawas, spesialis, or otomatis based on frontmatter tier/category/kategori fields or ID keywords (coordinator, orkestrator/orchestrator, pengawas, memory/knowledge/glosarium).",
             },
             {
-              label: "Live Reload & Debounce",
+              label: "Live Reload & Adaptive Cache",
               detail:
-                "Uses a shared FSWatcher (subscribeAgentDefinitionChanges) with 120ms debounce and TTL cache (RUNTIME_CACHE_TTL_MS, default 2000ms) so newly added or edited agent definitions appear automatically.",
+                "Uses a shared FSWatcher (subscribeAgentDefinitionChanges) with 120ms debounce and adaptive TTL cache (RUNTIME_CACHE_TTL_MS: 4000ms low, 3000ms balanced, 2000ms high) so newly added or edited agent definitions appear automatically.",
             },
           ],
         },
@@ -401,33 +401,35 @@ export const DOCS_EN: DocsDictionary = {
         "src/app/api/auth/session/route.ts",
         "src/app/api/health/route.ts",
         "src/components/Sidebar.tsx",
+        "install/set-password.sh",
+        "install/set-password.ps1",
       ],
       subsections: [
         {
           id: "auth-config-scrypt",
-          title: "Fail-Closed Config & scrypt Verification",
+          title: "Fail-Closed Config, scrypt Verification, and Secret Rotation",
           paragraphs: [
             "Authentication is enabled by default unless AUTH_ENABLED=false. When enabled, getAuthConfig() requires a non-empty AUTH_USERNAME (defaults to admin), a valid AUTH_PASSWORD_HASH in scrypt$<saltHex>$<derivedHex> format (salt >= 16 bytes hex, key = 64 bytes hex), and an AUTH_SECRET of at least 32 characters.",
-            "Password verification uses Node.js crypto.scrypt (N=65536, r=8, p=1) and crypto.timingSafeEqual. Username verification hashes both strings with SHA-256 and compares digests with timingSafeEqual.",
+            "Password verification uses Node.js crypto.scrypt (N=65536, r=8, p=1) and crypto.timingSafeEqual. Username verification hashes both strings with SHA-256 and compares digests with timingSafeEqual. Running install/set-password.sh or install/set-password.ps1 updates credentials atomically and automatically rotates AUTH_SECRET so all previously issued session tokens become invalid.",
           ],
           codeBlocks: [
             {
               id: "cmd-auth-hash",
-              title: "Generate password hash and session secret",
+              title: "Generate password hash and rotate session secret",
               language: "bash",
-              code: "# Interactive CLI (never passes password in CLI args):\nnpm run auth:hash\n# Or update .env atomically using the credential script:\n./install/set-password.sh",
+              code: "# Interactive CLI (never passes password in CLI args):\nnpm run auth:hash\n# Or update .env atomically and rotate AUTH_SECRET:\n./install/set-password.sh",
             },
           ],
         },
         {
           id: "auth-cookie-ratelimit",
-          title: "HMAC-SHA256 Session Cookie & Login Rate Limiting",
+          title: "HMAC-SHA256 Session Cookie, Revocation, and Login Rate Limiting",
           items: [
             {
-              label: "Cookie Format & Attributes",
+              label: "Cookie Format, jti, & expectedUsername",
               badge: "agy_session",
               detail:
-                "POST /api/auth/login issues an HttpOnly, SameSite=Lax, Path=/ cookie signed with Web Crypto HMAC-SHA256 (<payloadBase64Url>.<signatureBase64Url>). Default TTL is 43200s (12 hours, configurable via AUTH_SESSION_TTL_SECONDS).",
+                "POST /api/auth/login issues an HttpOnly, SameSite=Lax, Path=/ cookie signed with Web Crypto HMAC-SHA256 (<payloadBase64Url>.<signatureBase64Url>) containing u, unique UUID jti, iat, and exp. Default TTL is 43200s (12 hours, configurable via AUTH_SESSION_TTL_SECONDS). verifySessionToken validates the signature, expectedUsername (matching active AUTH_USERNAME), expiration, and in-memory jti revocation (revokedSessionStore, capped at 4096 entries with automatic pruning).",
             },
             {
               label: "Secure Cookie Flag (TRUST_PROXY)",
@@ -435,10 +437,10 @@ export const DOCS_EN: DocsDictionary = {
                 "isHttpsRequest sets Secure=true for HTTPS requests. Forwarded x-forwarded-proto headers are trusted only when TRUST_PROXY=true.",
             },
             {
-              label: "Rate Limiting (429)",
-              badge: "5 attempts / 60s",
+              label: "Dual-Bucket Rate Limiting & scrypt Concurrency (429)",
+              badge: "5 / 60s & 25 / 60s",
               detail:
-                "checkLoginRateLimit and recordLoginFailure lock out after 5 failed attempts within 60 seconds and return HTTP 429 with a Retry-After header. Client keys use 'direct' unless TRUST_PROXY=true (validated x-forwarded-for or x-real-ip).",
+                "POST /api/auth/login enforces both an IP+username bucket (5 attempts / 60s) and an IP bucket (25 attempts / 60s when client IP is not 'direct'). reserveLoginAttempt synchronously reserves each attempt before async scrypt runs, while tryAcquireScryptSlot / releaseScryptSlot limit concurrent scrypt verifications to 1 per bucket and 4 globally (returning HTTP 429 with Retry-After). Client identifiers use 'direct' unless TRUST_PROXY=true (rightmost valid IP from x-forwarded-for or validated x-real-ip).",
             },
           ],
         },
@@ -455,9 +457,9 @@ export const DOCS_EN: DocsDictionary = {
                 "/login, /login/*, /api/health, /api/auth, /api/auth/*, /_next/*, /icon.svg, and /favicon.ico remain accessible without a session cookie so healthchecks and login continue working.",
             },
             {
-              label: "Sidebar Logout",
+              label: "Sidebar Logout & Token Revocation",
               detail:
-                "Sidebar queries GET /api/auth/session and displays the Logout button only when authEnabled is true. Clicking Logout sends POST /api/auth/logout (clearing agy_session with maxAge: 0) and redirects to /login.",
+                "Sidebar queries GET /api/auth/session and displays the Logout button only when authEnabled is true. Clicking Logout sends POST /api/auth/logout, which revokes the active session jti in revokedSessionStore via revokeSessionToken, clears agy_session with maxAge: 0, and redirects to /login.",
             },
           ],
         },
@@ -477,6 +479,7 @@ export const DOCS_EN: DocsDictionary = {
         "src/lib/runtime/format.ts",
         "src/lib/runtime/timezone.ts",
         "src/lib/runtime/runtimeConfig.ts",
+        "src/lib/three/scene/performanceProfile.ts",
       ],
       subsections: [
         {
@@ -488,7 +491,7 @@ export const DOCS_EN: DocsDictionary = {
             rows: [
               [
                 "BIND_ADDRESS",
-                "127.0.0.1",
+                "127.0.0.1 (.env.example & installer) / 0.0.0.0 (docker-compose.yaml fallback)",
                 "Host IP bound by Docker Compose. Keep 127.0.0.1 for localhost-only access; use 0.0.0.0 only behind an HTTPS reverse proxy.",
               ],
               [
@@ -508,7 +511,7 @@ export const DOCS_EN: DocsDictionary = {
               ],
               [
                 "HOST_WORKSPACE_PATH",
-                "./workspace",
+                "../dashboard (.env.example & docker-compose.yaml) / <parent_dir>/dashboard (installer)",
                 "Host directory mounted read-only (:ro) into WORKSPACE_MOUNT_PATH by Docker Compose.",
               ],
               [
@@ -560,21 +563,104 @@ export const DOCS_EN: DocsDictionary = {
           },
         },
         {
-          id: "env-tuning-table",
-          title: "Optional Runtime & Session Tuning Variables",
+          id: "env-docker-build-table",
+          title: "Docker Build & Container Resource Limit Variables",
           table: {
-            caption: "Optional server tuning variables supported by src/lib/auth and src/lib/runtime",
+            caption: "Build arguments and container resource limits in .env.example and docker-compose.yaml",
             headers: ["Variable", "Default", "Description"],
             rows: [
+              [
+                "BUILD_WORKERS",
+                "1",
+                "Number of Next.js build workers used during Docker image compilation.",
+              ],
+              [
+                "BUILD_NODE_HEAP_MB",
+                "1536",
+                "Node.js heap memory limit (MB) during Docker image compilation.",
+              ],
+              [
+                "BUILD_NATIVE_THREADS",
+                "1",
+                "Native Rayon and Tokio thread count during Docker image compilation.",
+              ],
+              [
+                "BUILD_UV_THREADS",
+                "2",
+                "libuv thread pool size during Docker image compilation.",
+              ],
+              [
+                "DOCKER_CPUS",
+                "2",
+                "Container CPU allocation limit at runtime in docker-compose.yaml.",
+              ],
+              [
+                "DOCKER_MEM_LIMIT",
+                "1536m",
+                "Container RAM allocation limit at runtime in docker-compose.yaml.",
+              ],
+              [
+                "DOCKER_PIDS_LIMIT",
+                "128",
+                "Maximum number of processes (PIDs) allowed inside the container.",
+              ],
+            ],
+          },
+        },
+        {
+          id: "env-tuning-table",
+          title: "Adaptive Performance Profile & Runtime Tuning Variables",
+          paragraphs: [
+            "PERFORMANCE_PROFILE defaults to auto and selects low (<= 2 CPUs or <= 4 GiB RAM), high (>= 8 CPUs and >= 16 GiB RAM), or balanced (otherwise). On the client side, src/lib/three/scene/performanceProfile.ts independently adapts WebGL rendering into low (30 FPS, dpr 1), balanced (45 FPS, dpr 1.5), or high (60 FPS, MAX_PIXEL_RATIO) tiers based on hardwareConcurrency, deviceMemory, and software renderer detection.",
+          ],
+          table: {
+            caption: "Adaptive performance profile and optional tuning variables in src/lib/auth and src/lib/runtime",
+            headers: ["Variable", "Default", "Description"],
+            rows: [
+              [
+                "PERFORMANCE_PROFILE",
+                "auto",
+                "Adaptive runtime profile: auto, low, balanced, or high. Sets baseline polling, cache, debounce, and concurrency presets.",
+              ],
               [
                 "AUTH_SESSION_TTL_SECONDS",
                 "43200",
                 "Session cookie lifetime in seconds (12 hours by default).",
               ],
               [
+                "RUNTIME_STREAM_INTERVAL_MS",
+                "4000 / 3000 / 2000 (low / balanced / high)",
+                "SSE broadcast snapshot refresh interval in ms (alias: STREAM_INTERVAL_MS). Leave empty to follow active profile.",
+              ],
+              [
+                "RUNTIME_CACHE_TTL_MS",
+                "4000 / 3000 / 2000 (low / balanced / high)",
+                "Server TTL cache duration (ms) for folder, agent definition, and observation reads (alias: OBSERVATION_CACHE_TTL_MS).",
+              ],
+              [
                 "RUNTIME_MAX_RECENT_BRAINS",
-                "24",
+                "12 / 20 / 24 (low / balanced / high)",
                 "Maximum number of recent brain/* sessions scanned per observation cycle.",
+              ],
+              [
+                "RUNTIME_GIT_CACHE_TTL_MS",
+                "8000 / 6000 / 4000 (low / balanced / high)",
+                "Cache duration (ms) for Git repository status reads in workspace folders.",
+              ],
+              [
+                "RUNTIME_WATCH_DEBOUNCE_MS",
+                "400 / 250 / 150 (low / balanced / high)",
+                "Debounce delay (ms) for runtime filesystem change watchers.",
+              ],
+              [
+                "RUNTIME_INVALIDATION_COOLDOWN_MS",
+                "300 / 200 / 100 (low / balanced / high)",
+                "Cooldown interval (ms) between consecutive cache invalidations.",
+              ],
+              [
+                "RUNTIME_WORKSPACE_SCAN_CONCURRENCY",
+                "2 / 3 / 4 (low / balanced / high)",
+                "Maximum concurrent workspace directory scans per cycle.",
               ],
               [
                 "RUNTIME_MAX_LOG_ENTRIES",
@@ -592,19 +678,9 @@ export const DOCS_EN: DocsDictionary = {
                 "Time window (ms) used to evaluate recent agent activity and error recency.",
               ],
               [
-                "RUNTIME_CACHE_TTL_MS",
-                "2000",
-                "Server TTL cache duration (ms) for folder, agent definition, and observation reads (alias: OBSERVATION_CACHE_TTL_MS).",
-              ],
-              [
                 "RUNTIME_MAX_FILE_CACHE",
                 "256",
                 "Maximum parsed file entries retained in memory cache.",
-              ],
-              [
-                "RUNTIME_STREAM_INTERVAL_MS",
-                "2000",
-                "SSE broadcast snapshot refresh interval in ms (alias: STREAM_INTERVAL_MS).",
               ],
             ],
           },
@@ -651,8 +727,8 @@ export const DOCS_EN: DocsDictionary = {
               ],
               [
                 "HTTP 401 INVALID_CREDENTIALS or HTTP 429 RATE_LIMITED",
-                "Incorrect username/password, or 5 failed login attempts occurred within 60 seconds.",
-                "Wait for the Retry-After window (up to 60s), verify AUTH_USERNAME, or reset credentials using install/set-password.sh (or set-password.ps1).",
+                "Incorrect username/password, IP+username limit (5 attempts / 60s), IP bucket limit (25 attempts / 60s), or scrypt concurrency limit (1 per bucket / 4 global).",
+                "Wait for the Retry-After window (1s for concurrency, up to 60s for rate limit), verify AUTH_USERNAME, or reset credentials using install/set-password.sh (or set-password.ps1), which also rotates AUTH_SECRET.",
               ],
               [
                 "Permission denied reading host files in Docker",

@@ -12,6 +12,7 @@
     "build": "next build",
     "start": "next start --port 8888",
     "lint": "eslint .",
+    "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit",
     "auth:hash": "node scripts/hash-password.mjs"
   },

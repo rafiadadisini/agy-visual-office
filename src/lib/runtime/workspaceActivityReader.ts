@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { mapWithConcurrency } from "./asyncHelpers";
 import { isRealPathInsideRoot, toIsoTimestamp } from "./format";
+import { getRuntimeConfig } from "./runtimeConfig";
 import { redactSensitiveText, toEpochMs, type WorkspaceToolEvent } from "./runtimeTranscriptHelpers";
 import { createTtlCache } from "./ttlCache";
 import type {
@@ -24,13 +25,11 @@ import {
 const execFileAsync = promisify(execFile);
 
 const GIT_TIMEOUT_MS = 1500;
-const GIT_CACHE_TTL_MS = 4000;
 const GIT_MAX_BUFFER_BYTES = 512 * 1024;
 const MANUAL_ACTIVITY_WINDOW_MS = 90_000;
 const ACTIVE_AGENT_TOOL_WINDOW_MS = 300_000;
 const MAX_ACTIVITY_ENTRIES = 40;
 const MAX_SUMMARY_CHARS = 140;
-const WORKSPACE_SCAN_CONCURRENCY = 4;
 const MAX_FOLDER_SIGNATURES = 128;
 
 const FOLDER_CATEGORY_MAP: Record<WorkspaceFolderKind, WorkspaceActivityCategory> = {
@@ -228,7 +227,10 @@ async function loadRepoGitSummary(repoPath: string): Promise<WorkspaceGitSummary
   };
 }
 
-const cachedReadRepoGitSummary = createTtlCache(loadRepoGitSummary, () => GIT_CACHE_TTL_MS);
+const cachedReadRepoGitSummary = createTtlCache(
+  loadRepoGitSummary,
+  () => getRuntimeConfig().gitCacheTtlMs,
+);
 
 /**
  * Memindai subdirektori langsung di dalam project/ yang memiliki repositori Git dengan validasi realpath agar symlink tidak keluar batas direktori.
@@ -243,7 +245,7 @@ async function loadProjectChildRepos(projectPath: string): Promise<ProjectChildR
 
     const results = await mapWithConcurrency(
       subDirs,
-      WORKSPACE_SCAN_CONCURRENCY,
+      getRuntimeConfig().workspaceScanConcurrency,
       async (subName): Promise<ProjectChildRepo | null> => {
         const subPath = path.join(projectPath, subName);
         if (!(await isRealPathInsideRoot(projectPath, subPath))) return null;
@@ -258,7 +260,10 @@ async function loadProjectChildRepos(projectPath: string): Promise<ProjectChildR
   }
 }
 
-const cachedReadProjectChildRepos = createTtlCache(loadProjectChildRepos, () => GIT_CACHE_TTL_MS);
+const cachedReadProjectChildRepos = createTtlCache(
+  loadProjectChildRepos,
+  () => getRuntimeConfig().gitCacheTtlMs,
+);
 
 /**
  * Mengagregasi status repositori Git dari seluruh subdirektori project/* menjadi satu ringkasan folder project.
@@ -671,7 +676,7 @@ export async function readWorkspaceActivities(
 
   const enrichedFolders = await mapWithConcurrency(
     folderResult.folders,
-    WORKSPACE_SCAN_CONCURRENCY,
+    getRuntimeConfig().workspaceScanConcurrency,
     async (folder): Promise<WorkspaceFolderItem> => {
       const folderPath = path.join(workspacePath, folder.name);
 

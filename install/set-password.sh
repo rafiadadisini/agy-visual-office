@@ -181,7 +181,7 @@ generate_auth_secret() {
   return 1
 }
 
-# Memperbarui kredensial autentikasi di file .env secara atomik dengan mktemp eksklusif dan izin 600.
+# Memperbarui kredensial autentikasi serta rotasi AUTH_SECRET di file .env secara atomik dengan mktemp eksklusif dan izin 600.
 update_env_credentials() {
   local source_file="$1"
   local target_file="$2"
@@ -247,7 +247,7 @@ update_env_credentials() {
   chmod 600 "$target_file"
 }
 
-# Mengorkestrasi pembaruan username, hash kata sandi, dan AUTH_SECRET opsional pada .env.
+# Mengorkestrasi pembaruan username, hash kata sandi, dan rotasi AUTH_SECRET pada .env.
 main() {
   parse_args "$@"
   assert_safe_env_target "$ENV_FILE"
@@ -263,9 +263,7 @@ main() {
   fi
 
   local existing_user
-  local existing_secret
   existing_user="$(read_env_value "$source_file" "AUTH_USERNAME")"
-  existing_secret="$(read_env_value "$source_file" "AUTH_SECRET")"
 
   local default_user="${existing_user:-admin}"
   local new_user
@@ -277,19 +275,13 @@ main() {
   new_hash="$(generate_password_hash "$plain_password")"
   plain_password=""
 
-  local new_secret=""
-  if [[ -z "$existing_secret" ]]; then
-    new_secret="$(generate_auth_secret)"
-  fi
+  local new_secret
+  new_secret="$(generate_auth_secret)"
 
   update_env_credentials "$source_file" "$ENV_FILE" "$new_user" "$new_hash" "$new_secret"
 
   echo "Kredensial autentikasi berhasil diperbarui pada: $ENV_FILE (mode 600)."
-  if [[ -n "$new_secret" ]]; then
-    echo "AUTH_SECRET baru telah dibangkitkan karena sebelumnya kosong."
-  else
-    echo "AUTH_SECRET yang sudah ada dipertahankan."
-  fi
+  echo "AUTH_SECRET baru telah dibangkitkan dan dirotasi sehingga seluruh token sesi lama otomatis tidak berlaku."
 }
 
 main "$@"

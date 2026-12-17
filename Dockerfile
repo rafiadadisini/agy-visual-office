@@ -5,8 +5,10 @@ FROM node:26-alpine AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 COPY package.json package-lock.json ./
-# Menggunakan Buildx cache mount untuk mempercepat instalasi dependensi npm
-RUN --mount=type=cache,target=/root/.npm npm ci
+# Membatasi ukuran thread pool libuv saat instalasi dependensi npm
+ENV UV_THREADPOOL_SIZE=2
+# Menggunakan Buildx cache mount dan menonaktifkan audit serta info pendanaan untuk mempercepat instalasi dependensi npm
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # Mengonfigurasi stage build aplikasi Next.js mode standalone
 FROM node:26-alpine AS builder
@@ -16,9 +18,17 @@ COPY . .
 # Memastikan direktori public tersedia sebelum menyalin aset statis ke stage runner
 RUN mkdir -p public
 ENV NEXT_TELEMETRY_DISABLED=1
-# Membatasi jumlah worker build menjadi 1 dan mengatur alokasi memori heap Node.js pada tahap kompilasi
-ENV NEXT_BUILD_WORKERS=1
-ENV NODE_OPTIONS="--max-old-space-size=1536"
+# Mendefinisikan argumen build untuk membatasi worker, memori heap Node.js, dan thread native pada tahap kompilasi
+ARG BUILD_WORKERS=1
+ARG BUILD_NODE_HEAP_MB=1536
+ARG BUILD_NATIVE_THREADS=1
+ARG BUILD_UV_THREADS=2
+# Menerapkan batasan worker Next.js, heap Node.js, dan thread pool runtime native selama proses build
+ENV NEXT_BUILD_WORKERS=${BUILD_WORKERS}
+ENV NODE_OPTIONS="--max-old-space-size=${BUILD_NODE_HEAP_MB}"
+ENV RAYON_NUM_THREADS=${BUILD_NATIVE_THREADS}
+ENV TOKIO_WORKER_THREADS=${BUILD_NATIVE_THREADS}
+ENV UV_THREADPOOL_SIZE=${BUILD_UV_THREADS}
 # Menggunakan Buildx cache mount untuk menyimpan cache kompilasi Next.js antar build
 RUN --mount=type=cache,target=/app/.next/cache npm run build
 

@@ -42,6 +42,7 @@ export interface RuntimeConnection {
   status: ConnectionStatus;
   workspaceMounted: boolean;
   runtimeMounted: boolean;
+  agentsDirectoryFound: boolean;
   message: string;
 }
 

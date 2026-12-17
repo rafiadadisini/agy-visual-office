@@ -235,7 +235,7 @@ function New-AuthSecret {
     throw "Node.js maupun Docker tidak tersedia untuk membangkitkan AUTH_SECRET."
 }
 
-# Memperbarui hanya AUTH_USERNAME, AUTH_PASSWORD_HASH, dan AUTH_SECRET opsional dengan temp file eksklusif dan ACL NTFS ketat.
+# Memperbarui AUTH_USERNAME, AUTH_PASSWORD_HASH, dan merotasi AUTH_SECRET dengan temp file eksklusif dan ACL NTFS ketat.
 function Save-UpdatedEnvCredentials {
     param(
         [Parameter(Mandatory = $true)][string[]]$SourceLines,
@@ -333,7 +333,6 @@ function Invoke-SetPassword {
 
     $sourceLines = [System.IO.File]::ReadAllLines($sourcePath)
     $existingUser = Get-EnvValueFromLines -Lines $sourceLines -Key "AUTH_USERNAME"
-    $existingSecret = Get-EnvValueFromLines -Lines $sourceLines -Key "AUTH_SECRET"
     $defaultUser = if ([string]::IsNullOrWhiteSpace($existingUser)) { "admin" } else { $existingUser }
 
     $newUser = Read-TargetUsername -DefaultUser $defaultUser
@@ -347,10 +346,7 @@ function Invoke-SetPassword {
         }
     }
 
-    $newSecret = ""
-    if ([string]::IsNullOrWhiteSpace($existingSecret)) {
-        $newSecret = New-AuthSecret
-    }
+    $newSecret = New-AuthSecret
 
     Save-UpdatedEnvCredentials `
         -SourceLines $sourceLines `
@@ -360,11 +356,7 @@ function Invoke-SetPassword {
         -NewSecret $newSecret
 
     Write-Host "Kredensial autentikasi berhasil diperbarui pada: $EnvFile (UTF-8 tanpa BOM)."
-    if ($newSecret -ne "") {
-        Write-Host "AUTH_SECRET baru telah dibangkitkan karena sebelumnya kosong."
-    } else {
-        Write-Host "AUTH_SECRET yang sudah ada dipertahankan."
-    }
+    Write-Host "AUTH_SECRET baru telah dibangkitkan dan dirotasi sehingga seluruh token sesi lama otomatis tidak berlaku."
 }
 
 Invoke-SetPassword

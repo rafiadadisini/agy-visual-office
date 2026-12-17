@@ -37,10 +37,11 @@ function Test-CommandExists {
     return $null -ne (Get-Command $CommandName -ErrorAction SilentlyContinue)
 }
 
-# Memeriksa apakah alamat IP bind termasuk kategori localhost.
+# Memeriksa apakah alamat bind termasuk kategori localhost secara case-insensitive.
 function Test-LocalhostBind {
     param([Parameter(Mandatory = $true)][string]$Address)
-    return ($Address -eq "127.0.0.1" -or $Address -eq "localhost" -or $Address -eq "::1")
+    $normalized = $Address.Trim().ToLowerInvariant()
+    return ($normalized -eq "127.0.0.1" -or $normalized -eq "localhost" -or $normalized -eq "::1")
 }
 
 # Memvalidasi apakah nilai path bebas dari karakter kontrol, kutip, dan karakter shell berbahaya.
@@ -165,7 +166,8 @@ function Assert-RuntimePrerequisites {
 
 # Meminta path direktori workspace host dan memvalidasi keberadaan serta keamanannya.
 function Read-WorkspacePath {
-    $defaultPath = (Get-Location).Path
+    $parentDir = Split-Path -Parent $ProjectRoot
+    $defaultPath = if ([string]::IsNullOrWhiteSpace($parentDir)) { Join-Path $ProjectRoot "dashboard" } else { Join-Path $parentDir "dashboard" }
     while ($true) {
         $inputPath = Read-PromptWithDefault -Label "Path direktori workspace host (HOST_WORKSPACE_PATH)" -DefaultValue $defaultPath
         if (-not (Test-SafePathValue -Value $inputPath)) {
@@ -251,18 +253,20 @@ function Read-Timezone {
     }
 }
 
-# Meminta status autentikasi dengan pembatasan false khusus untuk bind localhost.
+# Meminta status autentikasi dan memverifikasi konfirmasi keamanan untuk bind non-localhost.
 function Read-AuthEnabled {
     param([Parameter(Mandatory = $true)][string]$BindAddress)
     while ($true) {
-        $val = (Read-PromptWithDefault -Label "Aktifkan autentikasi login (AUTH_ENABLED: true/false)" -DefaultValue "true").ToLowerInvariant()
-        if ($val -eq "true" -or $val -eq "1" -or $val -eq "y") {
+        $val = (Read-PromptWithDefault -Label "Aktifkan autentikasi login (AUTH_ENABLED: true/false)" -DefaultValue "true").Trim().ToLowerInvariant()
+        if ($val -eq "true" -or $val -eq "1" -or $val -eq "y" -or $val -eq "yes") {
             return "true"
         }
-        if ($val -eq "false" -or $val -eq "0" -or $val -eq "n") {
+        if ($val -eq "false" -or $val -eq "0" -or $val -eq "n" -or $val -eq "no") {
             if (-not (Test-LocalhostBind -Address $BindAddress)) {
-                Write-Host "AUTH_ENABLED=false hanya diizinkan untuk bind localhost (127.0.0.1, localhost, ::1)." -ForegroundColor Yellow
-                continue
+                Write-Host "Peringatan keamanan: Menonaktifkan autentikasi pada alamat non-localhost ($BindAddress) berisiko mengekspos layanan tanpa proteksi login." -ForegroundColor Yellow
+                if (-not (Read-YesNo -Label "Tetap nonaktifkan autentikasi login pada alamat bind '$BindAddress'?" -DefaultAnswer "n")) {
+                    continue
+                }
             }
             return "false"
         }

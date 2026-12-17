@@ -23,7 +23,10 @@ Next.js Standalone Server (Node.js runtime, port 8888)
   |     |-- workspaceFolders.ts, workspaceActivityReader.ts
   |     |-- agentDefinitions.ts
   |     |-- conversationSummaryReader.ts (WAL-safe /tmp snapshot + node:sqlite)
-  |     |-- runtimeReaders.ts, runtimeTranscriptHelpers.ts, tokenMetrics.ts
+  |     |-- runtimeReaders.ts, runtimeReaderTypes.ts, fileCacheReader.ts
+  |     |-- transcriptReader.ts, subagentEvaluator.ts, feedbackDetector.ts
+  |     |-- delegationTreeBuilder.ts, activeSessionResolver.ts
+  |     |-- runtimeTranscriptHelpers.ts, tokenMetrics.ts, runtimeConfig.ts
   v
 Read-Only Host Mounts
   |-- WORKSPACE_MOUNT_PATH (/host/workspace, :ro)
@@ -44,8 +47,8 @@ The root layout injects an inline initialization script (`THEME_INIT_SCRIPT`) be
 
 ### Application Routes
 
-- `/`: `HomepageShell` and `OfficeCanvas3D` (full-viewport 3D scene with floating camera, viewport, blueprint controls, telemetry widget, agent/rack inspector drawers, and sidebar).
-- `/login`: Authentication form (`src/app/login/page.tsx`) with locale/theme toggles and safe `next` redirect validation (`resolveSafeRedirectPath`).
+- `/`: `HomepageShell` and `OfficeCanvas3D` (full-viewport 3D scene with floating camera, viewport, blueprint controls, telemetry widget, agent/rack inspector drawers, sidebar, and a dismissible UI warning banner when `connection.workspaceMounted` is `true` and `connection.agentsDirectoryFound` is `false`).
+- `/login`: Authentication form (`src/app/login/page.tsx`) with locale/theme toggles and safe internal `next` redirect validation (`resolveSafeRedirectPath()` in `src/app/login/redirect.ts`, enforcing local origin, rejecting backslashes and control characters, and preventing `/login` redirect loops).
 - `/monitoring/logs`, `/monitoring/progress`, `/monitoring/token-usage`, `/history`: Structured monitoring and history views wrapped in `SubPageShell`, using ECharts (`echarts`) and FontAwesome icons (`@fortawesome/react-fontawesome`).
 - `/docs`: In-app technical documentation and operational reference (`src/app/docs/page.tsx`) rendered via `src/components/docs/` (`DocsView`, `DocsSectionCard`, `DocsTocNav`, `DocsTable`, `DocsCodeBlock`) inside `SubPageShell` with category filtering and localized search.
 
@@ -63,8 +66,8 @@ The root layout injects an inline initialization script (`THEME_INIT_SCRIPT`) be
 
 `OfficeCanvas3D` (`src/components/OfficeCanvas3D.tsx`) mounts a full-container WebGL canvas controlled by `createOfficeSceneController()` (`src/lib/three/officeScene.ts`).
 
-- **Core Three.js Setup**: Initializes `THREE.Scene`, `THREE.PerspectiveCamera` (FOV `45`, near `0.2`, far `220`), `THREE.WebGLRenderer` (`antialias: true`, `powerPreference: "low-power"`, capped pixel ratio `MAX_PIXEL_RATIO`), `OrbitControls`, and `ResizeObserver`.
-- **Modular Scene Systems**: `area` (camera presets and localized area signs), `avatar` (agent avatars, status indicators, and inter-agent interactions), `blueprint` (blueprint inspection mode), `dekorasi`, `landscape` (theme-aware sky/ground), `properti` (workstations, wallboard, and server racks representing workspace folders), `cameraRig`, `inputHandlers`, and `raycast`.
+- **Core Three.js Setup**: Initializes `THREE.Scene`, `THREE.PerspectiveCamera` (FOV `45`, near `0.2`, far `220`), `THREE.WebGLRenderer` (`powerPreference: "low-power"`), `OrbitControls`, and `ResizeObserver`. Adaptive client rendering (`src/lib/three/scene/performanceProfile.ts`) evaluates `navigator.hardwareConcurrency`, `navigator.deviceMemory`, and WebGL renderer strings (`isSoftwareWebGLRenderer()` detecting `SwiftShader`, `llvmpipe`, and `Microsoft Basic Render`) via `detectClientRenderProfile()` and `resolveClientRenderProfile()` to select `low`, `balanced`, or `high` tiers (`maxPixelRatio`, `targetFps`, and `antialias`).
+- **Modular Scene Systems**: `area` (camera presets and localized area signs), `avatar` (agent avatars, status indicators, and inter-agent interactions), `blueprint` (blueprint inspection mode), `dekorasi`, `landscape` (theme-aware sky/ground), `properti` (workstations, wallboard, and server racks representing workspace folders), `cameraRig`, `inputHandlers`, `performanceProfile`, and `raycast`.
 - **Snapshot Synchronization**: `mapSnapshotToSceneInputs()` maps `RuntimeSnapshot` fields (`agents`, `workspaceFolders`, `ephemeralSubagents`, `activeTaskTitle`, `activeChecklist`, `pendingFeedback`, `workflowCycle`) into `OfficeSceneController.syncData()`.
 - **Resilience**: Catches WebGL initialization exceptions (`webglError`) and tracks `webglcontextlost` / `webglcontextrestored` (`contextLost`) to render non-destructive status notices (`RuntimeStatusState`).
 
@@ -76,9 +79,9 @@ AGY Visual Office pairs a centralized server broadcaster with a multi-tab client
 
 - **Connection Cap**: `MAX_CONCURRENT_SSE_CONNECTIONS = 20`. Additional requests to `GET /api/runtime/stream` receive HTTP `429` with `Retry-After: 5`.
 - **Stream Protocol**: Sends `retry: 3000`, emits `event: snapshot` payloads encoded as JSON, sends `: keepalive` heartbeat comments every `15000` ms (`HEARTBEAT_INTERVAL_MS`), and emits `event: error` if snapshot collection throws.
-- **Broadcast Scheduling and Coalescing**: Runs a single `setInterval` at `streamIntervalMs` (default `2000` ms) while `subscribers.size > 0`. Concurrent triggers coalesce via `inFlight` and `pendingPush`.
+- **Broadcast Scheduling and Coalescing**: Runs a single `setInterval` at `streamIntervalMs` (adaptive preset `4000` / `3000` / `2000` ms from `PERFORMANCE_PROFILE`, overridable via `RUNTIME_STREAM_INTERVAL_MS`) while `subscribers.size > 0`. Concurrent triggers coalesce via `inFlight` and `pendingPush`.
 - **Backpressure and Session Pruning**: Checks `controller.desiredSize` on enqueue and disconnects subscribers after `3` consecutive backpressure drops (`MAX_CONSECUTIVE_BACKPRESSURE`). Re-validates subscriber sessions (`validateSession`) before broadcasts and heartbeats.
-- **File System Watchers**: Attaches debounced (`150` ms) read-only `fs.watch` listeners on `RUNTIME_MOUNT_PATH` (non-recursive) and `RUNTIME_MOUNT_PATH/brain` (recursive with non-recursive fallback), plus shared watchers for workspace root (`120` ms) and `.agents/agents` (`120` ms), with a `100` ms invalidation cooldown. All timers and watchers stop automatically when `subscribers.size` returns to `0`.
+- **File System Watchers**: Attaches debounced (`watchDebounceMs`, preset `400` / `250` / `150` ms) read-only `fs.watch` listeners on `RUNTIME_MOUNT_PATH` (non-recursive) and `RUNTIME_MOUNT_PATH/brain` (recursive with non-recursive fallback), plus shared watchers for workspace root (`120` ms) and `.agents/agents` (`120` ms), with an invalidation cooldown (`invalidationCooldownMs`, preset `300` / `200` / `100` ms). All timers and watchers stop automatically when `subscribers.size` returns to `0`.
 
 ### HTTP Snapshot Fallback (`GET /api/runtime`)
 
@@ -99,20 +102,29 @@ AGY Visual Office pairs a centralized server broadcaster with a multi-tab client
 
 - `src/proxy.ts` enforces session checks across pages and `/api/*` routes (exempting `/login`, `/api/health`, `/api/auth/*`, and static assets).
 - `src/lib/auth/requestGuard.ts` provides `requireApiSession()` as route-level defense in depth for `/api/runtime` and `/api/runtime/stream`, plus `isHttpsRequest()` for `TRUST_PROXY`-aware cookie security.
-- `src/lib/auth/password.ts`, `session.ts`, and `rateLimit.ts` handle `scrypt` verification, `HMAC-SHA256` tokens, and in-memory login rate limiting.
+- `src/lib/auth/password.ts`, `session.ts`, and `rateLimit.ts` handle `scrypt` verification, `HMAC-SHA256` tokens with `jti` server-side revocation (`revokedSessionStore`, max `4096`), and in-memory login rate limiting with synchronous slot reservation (`reserveLoginAttempt`) and `scrypt` concurrency caps.
 
 ### Runtime Reader Subsystem (`src/lib/runtime/`)
 
-- `runtimeService.ts`: Orchestrates `getRuntimeSnapshot()` and `resolveWorkflowCycleState()`.
+- `runtimeService.ts`: Orchestrates `getRuntimeSnapshot()` and `resolveWorkflowCycleState()`, setting `RuntimeConnection.agentsDirectoryFound` and enforcing Primary-Agent-Only mode when `.agents/agents/` is absent or empty.
 - `workspaceFolders.ts`: Scans top-level directories under `WORKSPACE_MOUNT_PATH`, validates `realpath` containment, and classifies `WorkspaceFolderKind` (`code`, `docs`, `trash`, `workspace`).
-- `agentDefinitions.ts`: Loads `.agents/agents/*/agent.md` plus `IDENTITY.md`/`AGENTS.md` or falls back to `buildObservedAgentDefinitions()`.
+- `agentDefinitions.ts`: Loads `.agents/agents/*/agent.md` plus root `IDENTITY.md`/`AGENTS.md` (`readAgentDefinitionsWithMeta()`). When `.agents/agents/` is missing or contains no valid `agent.md` files, falls back to `buildMainAgentOnlyDefinition()` (Primary-Agent-Only mode: only `coordinator-agent` is rendered, `ephemeralSubagents` is empty, `RuntimeConnection.agentsDirectoryFound` is `false`, and `HomepageShell` displays a UI warning banner while `workspaceMounted` is `true`).
 - `conversationSummaryReader.ts`: Reads `conversation_summaries.db` via WAL-safe `/tmp` snapshots and `node:sqlite` (`PRAGMA query_only = ON`) with immutable URI fallback.
-- `runtimeReaders.ts` & `runtimeTranscriptHelpers.ts`: Scans `brain/` trees, `subagents/*.json`, `transcript.jsonl` (tail-read up to `2 MiB`), `*.metadata.json`, `messages/undelivered/`, and `history.jsonl`, while redacting secrets via `redactSensitiveText()`.
-- `workspaceActivityReader.ts`: Runs read-only `git` commands with bounded concurrency (`4`) and cross-checks `workspaceToolEvents` to attribute folder changes to `agent`, `manual`, or `system`.
+- Refactored runtime observation pipeline (8 specialized modules):
+  - `runtimeReaders.ts`: Entry coordinator (`collectRuntimeObservation()` and `readRuntimeObservation()`) with TTL caching and in-flight coalescing.
+  - `runtimeReaderTypes.ts`: Internal type contracts (`ObservedAgentActivity`, `RuntimeObservation`, and helper interfaces).
+  - `fileCacheReader.ts`: Recent `brain/` directory discovery and LRU-cached JSON/JSONL file reading (tail-read up to `2 MiB`, keyed by `(mtimeMs, size)`).
+  - `transcriptReader.ts`: Parses `transcript.jsonl`, `history.jsonl`, token series metrics, and fallback token model attribution.
+  - `subagentEvaluator.ts`: Evaluates `.system_generated/subagents/*.json` states, indexes and merges subagent records, and constructs `ephemeralSubagents`.
+  - `feedbackDetector.ts`: Detects pending user feedback from active `ask_question` calls and `*.metadata.json` (`requestFeedback: true`).
+  - `delegationTreeBuilder.ts`: Traverses parent-child conversation hierarchies and builds prioritized `delegationTree` nodes.
+  - `activeSessionResolver.ts`: Resolves active session metadata, coordinator activity, and parent `WAITING` status for progress items.
+- `runtimeTranscriptHelpers.ts`: Shared transcript parsing utilities, tool-to-activity mapping, and secret redaction (`redactSensitiveText()`).
+- `workspaceActivityReader.ts`: Runs read-only `git` commands with profile-driven bounded concurrency (`workspaceScanConcurrency`: `2` / `3` / `4`) and cross-checks `workspaceToolEvents` to attribute folder changes to `agent`, `manual`, or `system`.
 
 ## 6. Internationalization (`EN` / `ID`)
 
-- **Dictionaries**: `src/lib/i18n/en.ts` (`EN_DICTIONARY`) and `src/lib/i18n/id.ts` (`ID_DICTIONARY`), with `DEFAULT_LOCALE = "en"`.
+- **Dictionaries**: `src/lib/i18n/en.ts` (`EN_DICTIONARY`), `src/lib/i18n/id.ts` (`ID_DICTIONARY`), `src/lib/i18n/docsEn.ts`, and `src/lib/i18n/docsId.ts`, with `DEFAULT_LOCALE = "en"`.
 - **State Sync**: `LocaleProvider` uses `useSyncExternalStore` backed by `localStorage` (`agy-visual-office-locale`) and a memory fallback when storage writes fail, synchronizing across tabs via the `storage` event.
 - **Formatting**: `src/components/localeFormat.ts` and `src/lib/runtime/timezone.ts` format numbers (`en-US` / `id-ID`), compact metrics, latencies, and timestamps using `APP_TIMEZONE` when configured.
 
@@ -126,7 +138,7 @@ The Docker deployment applies least-privilege container hardening:
   - `read_only: true`
   - `cap_drop: [ALL]`
   - `security_opt: [no-new-privileges:true]`
-  - `pids_limit: 128`, `cpus: "4"`, `mem_limit: "2g"`, `stop_grace_period: 15s`
+  - `pids_limit: ${DOCKER_PIDS_LIMIT:-128}`, `cpus: "${DOCKER_CPUS:-2}"`, `mem_limit: "${DOCKER_MEM_LIMIT:-1536m}"`, `stop_grace_period: 15s`
 - **Scoped Writable `tmpfs` Mounts**:
   - `/tmp`: `rw,noexec,nosuid,nodev,size=128m,uid=${APP_UID:-1000},gid=${APP_GID:-1000},mode=0700` (used for WAL-safe SQLite snapshots)
   - `/app/.next/cache`: `rw,noexec,nosuid,nodev,size=64m,uid=${APP_UID:-1000},gid=${APP_GID:-1000},mode=0755`

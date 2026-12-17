@@ -16,6 +16,8 @@ const MAX_LOG_TOOL_CALLS = 3;
 const MAX_LOG_TOOL_TARGET_CHARS = 64;
 const MAX_LOG_ERROR_CHARS = 200;
 
+const MAX_REDACT_INPUT_CHARS = 32_768;
+
 const WORKSPACE_WRITE_TOOL_NAMES = new Set<string>([
   "write_file",
   "edit_file",
@@ -40,7 +42,7 @@ const SENSITIVE_TEXT_PATTERNS: Array<[RegExp, string]> = [
     "$1[REDACTED]@",
   ],
   [
-    /\b(["']?(?:authorization|x-api-key|cookie|set-cookie)["']?\s*[:=]\s*)(["'])((?:\\.|(?!\2)[^\r\n])*)\2/gi,
+    /\b(["']?(?:authorization|x-api-key|cookie|set-cookie)["']?\s*[:=]\s*)(["'])((?:\\.|(?!\2)[^\\\r\n])*)\2/gi,
     "$1$2[REDACTED]$2",
   ],
   [
@@ -48,7 +50,7 @@ const SENSITIVE_TEXT_PATTERNS: Array<[RegExp, string]> = [
     "$1[REDACTED]",
   ],
   [
-    /\b(["']?[A-Za-z0-9_-]{0,64}(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|connection[_-]?string|password|passwd|secret|token)["']?\s*[:=]\s*)(["'])((?:\\.|(?!\2)[^\r\n])*)\2/gi,
+    /\b(["']?[A-Za-z0-9_-]{0,64}(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|connection[_-]?string|password|passwd|secret|token)["']?\s*[:=]\s*)(["'])((?:\\.|(?!\2)[^\\\r\n])*)\2/gi,
     "$1$2[REDACTED]$2",
   ],
   [
@@ -115,9 +117,12 @@ export interface WorkspaceToolEvent {
  * Menyensor pola kredensial dan rahasia sensitif dari teks log, perintah, atau pemikiran agent.
  */
 export function redactSensitiveText(text: string): string {
+  if (!text) return "";
+  const boundedText =
+    text.length > MAX_REDACT_INPUT_CHARS ? text.slice(0, MAX_REDACT_INPUT_CHARS) : text;
   return SENSITIVE_TEXT_PATTERNS.reduce(
     (sanitized, [pattern, replacement]) => sanitized.replace(pattern, replacement),
-    text,
+    boundedText,
   );
 }
 

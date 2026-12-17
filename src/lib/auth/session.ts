@@ -2,12 +2,56 @@ import { AUTH_SESSION_TTL_SECONDS } from "./config";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+const MAX_REVOKED_SESSIONS = 4096;
+const REVOKED_STORE_KEY = "__agyVisualOfficeRevokedSessions__" as const;
+
+type RevokedSessionMap = Map<string, number>;
+
+interface GlobalWithRevokedSessions {
+  [REVOKED_STORE_KEY]?: RevokedSessionMap;
+}
+
+/**
+ * Mengambil peta penyimpanan pencabutan jti sesi yang terpasang pada globalThis.
+ */
+function getRevokedSessionStore(): RevokedSessionMap {
+  const globalContainer = globalThis as typeof globalThis & GlobalWithRevokedSessions;
+  if (!globalContainer[REVOKED_STORE_KEY]) {
+    globalContainer[REVOKED_STORE_KEY] = new Map<string, number>();
+  }
+  return globalContainer[REVOKED_STORE_KEY];
+}
+
+const revokedSessionStore: RevokedSessionMap = getRevokedSessionStore();
+
+/**
+ * Menghapus entri jti yang sudah kedaluwarsa dari penyimpanan pencabutan sesi.
+ */
+function pruneExpiredRevokedSessions(nowSeconds: number): void {
+  for (const [jti, expSeconds] of revokedSessionStore.entries()) {
+    if (nowSeconds >= expSeconds) {
+      revokedSessionStore.delete(jti);
+    }
+  }
+}
+
+/**
+ * Memastikan kapasitas penyimpanan pencabutan sesi tidak melebihi batas aman memori.
+ */
+function enforceRevokedStoreLimit(): void {
+  while (revokedSessionStore.size >= MAX_REVOKED_SESSIONS) {
+    const oldestJti = revokedSessionStore.keys().next().value;
+    if (oldestJti === undefined) break;
+    revokedSessionStore.delete(oldestJti);
+  }
+}
 
 /**
  * Mendefinisikan struktur payload terverifikasi yang tersimpan di dalam token sesi HMAC-SHA256.
  */
 export interface SessionPayload {
   u: string;
+  jti: string;
   iat: number;
   exp: number;
 }
@@ -69,6 +113,7 @@ export async function createSessionToken(
   const nowSeconds = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     u: username,
+    jti: globalThis.crypto.randomUUID(),
     iat: nowSeconds,
     exp: nowSeconds + Math.floor(ttlSeconds),
   };
@@ -85,11 +130,12 @@ export async function createSessionToken(
 }
 
 /**
- * Memverifikasi tanda tangan HMAC-SHA256 dan masa berlaku token sesi dengan mode fail-closed apabila secret kosong atau token tidak sah.
+ * Memverifikasi tanda tangan HMAC-SHA256, pencabutan jti, kecocokan username, dan masa berlaku token sesi secara fail-closed.
  */
 export async function verifySessionToken(
   token: string | null | undefined,
   secret: string,
+  expectedUsername?: string,
 ): Promise<SessionPayload | null> {
   if (!token || !secret) return null;
 
@@ -120,21 +166,55 @@ export async function verifySessionToken(
       !parsed ||
       typeof parsed.u !== "string" ||
       parsed.u.length === 0 ||
+      typeof parsed.jti !== "string" ||
+      parsed.jti.trim().length === 0 ||
       typeof parsed.iat !== "number" ||
-      typeof parsed.exp !== "number"
+      !Number.isFinite(parsed.iat) ||
+      typeof parsed.exp !== "number" ||
+      !Number.isFinite(parsed.exp)
     ) {
+      return null;
+    }
+
+    if (expectedUsername !== undefined && parsed.u !== expectedUsername) {
       return null;
     }
 
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (parsed.exp <= nowSeconds) return null;
 
+    pruneExpiredRevokedSessions(nowSeconds);
+    if (revokedSessionStore.has(parsed.jti)) return null;
+
     return {
       u: parsed.u,
+      jti: parsed.jti,
       iat: parsed.iat,
       exp: parsed.exp,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Mencabut token sesi yang sah ke penyimpanan in-memory agar tidak dapat digunakan kembali sebelum masa berlakunya habis.
+ */
+export async function revokeSessionToken(
+  token: string | null | undefined,
+  secret: string,
+): Promise<boolean> {
+  const verified = await verifySessionToken(token, secret);
+  if (!verified) return false;
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  pruneExpiredRevokedSessions(nowSeconds);
+  if (verified.exp <= nowSeconds) return false;
+
+  if (!revokedSessionStore.has(verified.jti)) {
+    enforceRevokedStoreLimit();
+  }
+  revokedSessionStore.delete(verified.jti);
+  revokedSessionStore.set(verified.jti, verified.exp);
+  return true;
 }

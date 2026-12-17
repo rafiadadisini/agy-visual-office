@@ -114,6 +114,12 @@ export const ID_DICTIONARY: I18nDictionary = {
     hideFloatingMenus: "Sembunyikan Floating Menu",
     canvasWorkingFallback: "Sedang bekerja",
     canvasDisconnectedFallback: "Terputus",
+    agentsMissingWarning: {
+      title: "Direktori agent tidak ditemukan",
+      description:
+        "Direktori .agents/agents/ tidak ditemukan atau kosong. Hanya agent utama yang ditampilkan. Periksa konfigurasi HOST_WORKSPACE_PATH Anda.",
+      dismissAriaLabel: "Tutup peringatan direktori agent tidak ditemukan",
+    },
     status: {
       connectingTitle: "Menghubungkan ke Runtime",
       connectingDescription:

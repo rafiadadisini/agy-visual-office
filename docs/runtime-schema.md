@@ -1,6 +1,6 @@
 # Antigravity Runtime and Workspace Schema
 
-This document describes the generic host workspace and Antigravity CLI runtime directory schema read by AGY Visual Office, including agent auto-detection, workspace folder classification, SQLite and transcript readers, and mapping to `RuntimeSnapshot`.
+This document describes the generic host workspace and Antigravity CLI runtime directory schema read by AGY Visual Office, including agent discovery, workspace folder classification, SQLite and transcript readers, and mapping to `RuntimeSnapshot`.
 
 ## 1. Mount Paths and Operational Tuning
 
@@ -11,15 +11,20 @@ AGY Visual Office reads two read-only directory roots configured via `src/lib/ru
 | `WORKSPACE_MOUNT_PATH` | `/host/workspace` | Read-only (`:ro` in Docker) | Workspace root scanned for folders, Git status, and optional `.agents/agents/` definitions. |
 | `RUNTIME_MOUNT_PATH` | `/host/antigravity-cli` | Read-only (`:ro` in Docker) | Antigravity CLI runtime root scanned for `brain/`, `history.jsonl`, and `conversation_summaries.db`. |
 
-Operational reader limits in `src/lib/runtime/runtimeConfig.ts`:
+Operational reader limits and adaptive profile presets in `src/lib/runtime/runtimeConfig.ts`:
 
-- `RUNTIME_MAX_RECENT_BRAINS` (default `24`)
+- `PERFORMANCE_PROFILE` (default `auto`; resolves to `low`, `balanced`, or `high`)
+- `RUNTIME_MAX_RECENT_BRAINS` (preset `12` / `20` / `24`)
+- `RUNTIME_CACHE_TTL_MS` / `OBSERVATION_CACHE_TTL_MS` (preset `4000` / `3000` / `2000` ms)
+- `RUNTIME_STREAM_INTERVAL_MS` / `STREAM_INTERVAL_MS` (preset `4000` / `3000` / `2000` ms)
+- `RUNTIME_GIT_CACHE_TTL_MS` (preset `8000` / `6000` / `4000` ms)
+- `RUNTIME_WATCH_DEBOUNCE_MS` (preset `400` / `250` / `150` ms)
+- `RUNTIME_INVALIDATION_COOLDOWN_MS` (preset `300` / `200` / `100` ms)
+- `RUNTIME_WORKSPACE_SCAN_CONCURRENCY` (preset `2` / `3` / `4`)
 - `RUNTIME_MAX_LOG_ENTRIES` (default `250`)
 - `RUNTIME_MAX_HISTORY_ENTRIES` (default `50`)
 - `RUNTIME_ACTIVE_WINDOW_MS` (default `300000`)
-- `RUNTIME_CACHE_TTL_MS` / `OBSERVATION_CACHE_TTL_MS` (default `2000`)
 - `RUNTIME_MAX_FILE_CACHE` (default `256`)
-- `RUNTIME_STREAM_INTERVAL_MS` / `STREAM_INTERVAL_MS` (default `2000`)
 
 ## 2. Workspace Directory Schema (`WORKSPACE_MOUNT_PATH`)
 
@@ -43,20 +48,22 @@ Each discovered root folder is classified into one of four `WorkspaceFolderKind`
 
 For `code` container folders without a top-level `.git`, `workspaceActivityReader.ts` scans immediate non-hidden child directories (also validated with `isRealPathInsideRoot`) and aggregates their branch, dirty counts, and latest commit metadata.
 
-### 2.3 Agent Definitions: `.agents/agents/` Auto-Detect vs `brain/*` Fallback
+### 2.3 Agent Definitions (`.agents/agents/`) and Primary-Agent-Only Behavior
 
-Agent discovery (`src/lib/runtime/agentDefinitions.ts` and `src/lib/runtime/runtimeService.ts`) supports two modes:
+Agent discovery (`src/lib/runtime/agentDefinitions.ts` and `src/lib/runtime/runtimeService.ts`) reads static definitions exclusively from the mounted workspace without synthesizing fallback definitions from `brain/*` runtime observations:
 
-1. **Workspace Definition Mode (`.agents/agents/`)**:
+1. **Workspace Definition Mode (`.agents/agents/` present and non-empty)**:
    - Reads `<workspace>/.agents/agents/<agent-id>/agent.md` for every non-hidden directory inside `.agents/agents/` (validated via `isRealPathInsideRoot`).
    - Parses YAML frontmatter fields `name`, `description`, and optional `tier` / `category` / `kategori`, plus Markdown `nickname` fields.
    - Reads `coordinator-agent` metadata from root `IDENTITY.md` and `AGENTS.md` if no separate `.agents/agents/coordinator-agent/agent.md` exists.
    - Determines `tier` (`utama`, `orkestrator`, `pengawas`, `spesialis`, `otomatis`) via `resolveAgentTier()`: checks frontmatter first, then ID patterns (`coordinator` -> `utama`, `orkestrator`/`orchestrator` -> `orkestrator`, `pengawas` -> `pengawas`, `memory`/`knowledge`/`glosarium` -> `otomatis`, default `spesialis`).
-2. **Observed Runtime Fallback Mode (`brain/*`)**:
-   - Activated automatically when `.agents/agents/` is missing or contains no valid `agent.md` definitions (`!definitionMeta.hasDirectoryDefinitions`).
-   - `buildObservedAgentDefinitions()` synthesizes `AgentDefinition` records from observed runtime data in `observation.agentActivities`, `observation.ephemeralSubagents`, and `observation.delegationTree`.
-   - `coordinator-agent` is labeled `"Main Agent"` with role `"Primary Antigravity workspace agent"` and tier `"utama"`.
-   - Other observed agent IDs are converted from slug format (for example `code-reviewer`) to Title Case display names (for example `"Code Reviewer"`) with tier resolved via `resolveAgentTier()`.
+   - Sets `connection.agentsDirectoryFound = true` (`definitionMeta.hasDirectoryDefinitions === true`) and populates `ephemeralSubagents` from active runtime observations.
+2. **Primary-Agent-Only Mode (`.agents/agents/` missing or empty)**:
+   - Activated when `.agents/agents/` is missing or contains no valid `agent.md` definitions (`definitionMeta.hasDirectoryDefinitions === false`).
+   - Sets `connection.agentsDirectoryFound = false`.
+   - Includes only the primary agent (`coordinator-agent`) in `snapshot.agents` via `buildMainAgentOnlyDefinition()` (using metadata from root `IDENTITY.md` and `AGENTS.md` when available, or default primary agent metadata otherwise).
+   - Returns `snapshot.ephemeralSubagents` as an empty array (`[]`).
+   - When `connection.workspaceMounted === true` and `connection.agentsDirectoryFound === false`, the UI displays a warning banner indicating that `.agents/agents/` was not found or is empty on `HOST_WORKSPACE_PATH`.
 
 ## 3. Antigravity Runtime Directory Schema (`RUNTIME_MOUNT_PATH`)
 
@@ -71,7 +78,7 @@ Agent discovery (`src/lib/runtime/agentDefinitions.ts` and `src/lib/runtime/runt
 
 ### 3.2 Conversation Directories under `brain/<conversation-uuid>/`
 
-`src/lib/runtime/runtimeReaders.ts` scans recent directories in `<runtime>/brain/`, prioritizing parent directories that contain `.system_generated/subagents`, then traverses parent-child delegation chains up to `MAX_TRAVERSAL_DEPTH = 12` and `MAX_TRAVERSED_CONVERSATIONS = 256`:
+`src/lib/runtime/runtimeReaders.ts` coordinates the refactored runtime observation pipeline across eight specialized modules (`runtimeReaders.ts`, `runtimeReaderTypes.ts`, `fileCacheReader.ts`, `transcriptReader.ts`, `subagentEvaluator.ts`, `feedbackDetector.ts`, `delegationTreeBuilder.ts`, and `activeSessionResolver.ts`). It scans recent directories in `<runtime>/brain/` via `fileCacheReader.ts`, prioritizing parent directories that contain `.system_generated/subagents`, then traverses parent-child delegation chains via `delegationTreeBuilder.ts` up to `MAX_TRAVERSAL_DEPTH = 12` and `MAX_TRAVERSED_CONVERSATIONS = 256`:
 
 - **Subagent Metadata (`.system_generated/subagents/<subagent-uuid>.json`)**:
   - `conversationId` (`string`): Subagent conversation UUID.
@@ -135,16 +142,24 @@ Agent discovery (`src/lib/runtime/agentDefinitions.ts` and `src/lib/runtime/runt
 - `manual`: Folder signature (`mtimeMs`, `dirtyCount`, `lastCommitHash`, `itemCount`) changed within `90000` ms without a matching agent tool event.
 - `system`: Git commit metadata or folder state entries without active agent/manual attribution.
 
-### 4.4 `RuntimeSnapshot` Top-Level Contract
+### 4.4 `RuntimeConnection` and `RuntimeSnapshot` Top-Level Contract
+
+`RuntimeConnection` fields:
+
+- `status` (`"connected" | "partial" | "empty" | "disconnected"`): Factual mount and data availability status.
+- `workspaceMounted` (`boolean`): Indicates whether `WORKSPACE_MOUNT_PATH` is accessible.
+- `runtimeMounted` (`boolean`): Indicates whether `RUNTIME_MOUNT_PATH` is accessible.
+- `agentsDirectoryFound` (`boolean`): Indicates whether `.agents/agents/` exists and contains at least one valid `agent.md` definition (`false` triggers primary-agent-only mode and the UI warning banner when `workspaceMounted` is `true`).
+- `message` (`string`): Factual connection status message.
 
 | Field | Source | Fallback When Unavailable |
 | --- | --- | --- |
 | `generatedAt` | Server UTC ISO-8601 timestamp when snapshot was built | Always populated |
 | `timezone` | Validated `APP_TIMEZONE` IANA string | `null` |
-| `connection` | Directory checks on `WORKSPACE_MOUNT_PATH` and `RUNTIME_MOUNT_PATH` | `disconnected`, `partial`, or `empty` with factual message |
+| `connection` | Directory checks on `WORKSPACE_MOUNT_PATH`, `RUNTIME_MOUNT_PATH`, and `.agents/agents/` (`status`, `workspaceMounted`, `runtimeMounted`, `agentsDirectoryFound`, `message`) | `disconnected`, `partial`, or `empty` with factual message; `agentsDirectoryFound: false` when `.agents/agents/` is missing or empty |
 | `workspaceFolders` | Non-hidden folders under `WORKSPACE_MOUNT_PATH` enriched with Git and activity status | `[]` |
-| `agents` | `.agents/agents/*` (or observed fallback) merged with runtime activities | `[]` (or status `"idle"`) |
-| `ephemeralSubagents` | Active non-permanent or parallel extra subagent instances | `[]` |
+| `agents` | `.agents/agents/*` (and root `IDENTITY.md` / `AGENTS.md` for `coordinator-agent`) merged with runtime activities | Primary agent (`coordinator-agent`) only when `.agents/agents/` is missing or empty (or status `"idle"`) |
+| `ephemeralSubagents` | Active non-permanent or parallel extra subagent instances when `agentsDirectoryFound` is `true` | `[]` (always `[]` when `.agents/agents/` is missing or empty) |
 | `telemetry` | Aggregate agent counts, folder count, total tokens, average progress, connection summary | `null` for unavailable metrics |
 | `tokenUsage` | `PLANNER_RESPONSE` token totals (`input + cacheRead + output`), `cacheHitRatio`, `modelBreakdown`, `activeSessionId`, `activeSessionTitle`, `activeConversationCount` | `available: false`, `series: []`, `cacheHitRatio: null`, `modelBreakdown: []`, `activeSessionId: null` |
 | `progress` | `DONE / totalSteps` ratio per recent `transcript.jsonl` (`WAITING` capped at `95%` when waiting on child subagents) | `available: false`, `items: []` |

@@ -15,7 +15,7 @@ async function isStreamSessionValid(sessionToken: string | undefined): Promise<b
   const config = getAuthConfig();
   if (!config.enabled) return true;
   if (!config.isConfigured) return false;
-  const session = await verifySessionToken(sessionToken, config.secret);
+  const session = await verifySessionToken(sessionToken, config.secret, config.username);
   return session !== null;
 }
 

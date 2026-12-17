@@ -8,6 +8,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import { LocaleToggle } from "@/components/LocaleToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { DASHBOARD_ICONS } from "@/lib/icons";
+import { resolveSafeRedirectPath } from "./redirect";
 
 interface AuthSessionPayload {
   authEnabled?: boolean;
@@ -53,38 +54,6 @@ function resolveLoginErrorKey(errorCode: string | undefined, status: number): Au
 }
 
 type LoginErrorState = { kind: "i18n"; key: AuthErrorKey } | null;
-
-const SAFE_ORIGIN = "http://localhost";
-const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
-
-/**
- * Memvalidasi parameter redirect internal agar tetap berada pada origin lokal, bebas karakter kontrol, dan bukan rute login.
- */
-function resolveSafeRedirectPath(rawNext: string | null): string {
-  const trimmed = rawNext?.trim() ?? "";
-  if (
-    !trimmed ||
-    !trimmed.startsWith("/") ||
-    trimmed.includes("\\") ||
-    CONTROL_CHAR_PATTERN.test(trimmed)
-  ) {
-    return "/";
-  }
-
-  try {
-    const parsed = new URL(trimmed, SAFE_ORIGIN);
-    const isInvalidDestination =
-      parsed.origin !== SAFE_ORIGIN ||
-      parsed.pathname === "/login" ||
-      parsed.pathname.startsWith("/login/");
-
-    return isInvalidDestination
-      ? "/"
-      : `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return "/";
-  }
-}
 
 /**
  * Merender form autentikasi dashboard beserta pengecekan sesi awal dan penanganan error login.

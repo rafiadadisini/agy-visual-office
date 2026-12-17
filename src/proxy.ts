@@ -47,7 +47,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   }
 
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
-  const session = await verifySessionToken(token, config.secret);
+  const session = await verifySessionToken(token, config.secret, config.username);
   if (session) {
     return NextResponse.next();
   }

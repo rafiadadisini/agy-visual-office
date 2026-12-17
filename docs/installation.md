@@ -44,10 +44,10 @@ During execution, `install/install.sh` performs the following steps:
 1. Prompts for runtime mode (`docker` or `node`).
 2. Checks prerequisites for the chosen mode (`docker` + `docker compose`, or `node` + `npm`).
 3. Records `APP_UID=$(id -u)` and `APP_GID=$(id -g)`.
-4. Prompts for `HOST_WORKSPACE_PATH` (defaulting to the current directory) and `HOST_RUNTIME_PATH` (auto-detecting `$HOME/.gemini/antigravity-cli` when present).
+4. Prompts for `HOST_WORKSPACE_PATH` (defaulting to `<parent_dir>/dashboard` in the project's parent directory, which must already exist) and `HOST_RUNTIME_PATH` (auto-detecting `$HOME/.gemini/antigravity-cli` when present).
 5. Sets `WORKSPACE_MOUNT_PATH` and `RUNTIME_MOUNT_PATH` to `/host/workspace` and `/host/antigravity-cli` in Docker mode, or directly to the host paths in Node.js mode.
 6. Prompts for `PORT` (default `8888`), `BIND_ADDRESS` (default `127.0.0.1`), and optional IANA `APP_TIMEZONE`.
-7. Prompts for `AUTH_ENABLED` (`false` is permitted only for localhost binds: `127.0.0.1`, `localhost`, or `::1`).
+7. Prompts for `AUTH_ENABLED` (default `true`; input is trimmed and lowercased). If `false` is selected on a non-localhost `BIND_ADDRESS` (anything other than `127.0.0.1`, `localhost`, or `::1` after normalization), the installer displays a security warning and requires explicit `[y/N]` confirmation (default `n`).
 8. When `AUTH_ENABLED=true`, prompts for `AUTH_USERNAME` (characters matching `[A-Za-z0-9._@-]+`, default `admin`) and hidden password with confirmation, then generates `AUTH_PASSWORD_HASH` and a 64-character hex `AUTH_SECRET` via `scripts/hash-password.mjs` (or `docker run --rm -i node:20-alpine` fallback).
 9. Rejects symlinks or directories at the target `.env` path, writes atomically via `mktemp` (`umask 077`), and applies file mode `600`.
 
@@ -72,7 +72,7 @@ Supported parameters for `install.ps1`:
 - `-EnvOnly`: Write `.env` only and skip prerequisite checks and runtime execution.
 - `-Help`: Display usage instructions.
 
-`install/install.ps1` auto-detects `%USERPROFILE%\.gemini\antigravity-cli`, defaults `APP_UID` and `APP_GID` to `1000`, captures the login password as a `SecureString`, rejects reparse points or symlinks at the target `.env` path, and writes `.env` atomically as UTF-8 without BOM with an NTFS ACL restricted to the current user and `NT AUTHORITY\SYSTEM`.
+`install/install.ps1` defaults `HOST_WORKSPACE_PATH` to `<parent_dir>\dashboard` (must already exist), auto-detects `%USERPROFILE%\.gemini\antigravity-cli`, defaults `BIND_ADDRESS` to `127.0.0.1`, defaults `APP_UID` and `APP_GID` to `1000`, enforces the same normalized input check with security warning and `[y/N]` confirmation when `AUTH_ENABLED=false` is chosen on non-localhost binds, captures the login password as a `SecureString`, rejects reparse points or symlinks at the target `.env` path, and writes `.env` atomically as UTF-8 without BOM with an NTFS ACL restricted to the current user and `NT AUTHORITY\SYSTEM`.
 
 ## 3. Running in Docker Compose vs Local Node.js Mode
 
@@ -84,7 +84,7 @@ When `docker` mode is selected (or started manually after `--no-start`), build a
 docker compose --env-file .env up -d --build
 ```
 
-The service builds the multi-stage `Dockerfile`, maps `${BIND_ADDRESS:-127.0.0.1}:${PORT:-8888}:8888`, mounts `HOST_WORKSPACE_PATH` to `/host/workspace` (`:ro`), and mounts `HOST_RUNTIME_PATH` to `/host/antigravity-cli` (`:ro`).
+The service builds the multi-stage `Dockerfile`, maps `${BIND_ADDRESS:-0.0.0.0}:${PORT:-8888}:8888` (`docker-compose.yaml` falls back to `0.0.0.0` when `BIND_ADDRESS` is unset, while `install/install.sh`, `install/install.ps1`, and `.env.example` default to `127.0.0.1`), mounts `HOST_WORKSPACE_PATH` (default `../dashboard`) to `/host/workspace` (`:ro`), and mounts `HOST_RUNTIME_PATH` to `/host/antigravity-cli` (`:ro`).
 
 To stop the container:
 
@@ -135,7 +135,7 @@ Positional password arguments are strictly rejected so passwords do not appear i
 
 ## 5. Updating or Resetting Credentials
 
-Dedicated credential update scripts modify only `AUTH_USERNAME`, `AUTH_PASSWORD_HASH`, and `AUTH_SECRET` (if currently empty) in `.env` without overwriting other configuration keys.
+Dedicated credential update scripts modify only `AUTH_USERNAME`, `AUTH_PASSWORD_HASH`, and `AUTH_SECRET` in `.env` without overwriting other configuration keys. Every run automatically rotates `AUTH_SECRET` to a newly generated 64-character hex secret so all previously issued session tokens become invalid after restarting the service.
 
 ### Linux and macOS (`install/set-password.sh`)
 
@@ -156,7 +156,7 @@ Optional parameters: `-EnvFile <path>`, `-Help`.
 Both scripts:
 
 - Fall back to `.env.example` as the structural template if the target `.env` file does not exist yet.
-- Preserve existing `AUTH_SECRET` values (or generate a new 64-character hex secret if `AUTH_SECRET` was empty).
+- Automatically generate and rotate `AUTH_SECRET` to a new 64-character hex secret on every run, invalidating all existing session cookies once the service restarts.
 - Write the updated `.env` atomically with strict file permissions (`600` on POSIX, restricted NTFS ACL on Windows).
 
 After updating `.env`, restart the running service so the server loads the new credentials:

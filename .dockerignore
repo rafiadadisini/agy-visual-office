@@ -23,6 +23,8 @@ install/
 README*
 docs
 coverage
+tests/
+scripts/run-tests.mjs
 *.tsbuildinfo
 
 # Mengabaikan file sistem operasi, editor, dan file sementara

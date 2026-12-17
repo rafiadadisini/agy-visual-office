@@ -53,6 +53,7 @@ export function HomepageShell(): ReactNode {
     null,
   );
   const [prevIsDisconnected, setPrevIsDisconnected] = useState(false);
+  const [isAgentsWarningDismissed, setIsAgentsWarningDismissed] = useState(false);
 
   const controllerRef = useRef<OfficeSceneController | null>(null);
   const followedAgentIdRef = useRef<string | null>(null);
@@ -352,6 +353,13 @@ export function HomepageShell(): ReactNode {
     handleFollowAgent(null);
   }, [handleFollowAgent]);
 
+  /**
+   * Menutup sementara banner peringatan direktori agent tidak ditemukan pada sesi tampilan saat ini.
+   */
+  const handleDismissAgentsWarning = useCallback((): void => {
+    setIsAgentsWarningDismissed(true);
+  }, []);
+
   const effectiveTourMode: CameraTourMode = isDisconnected ? "none" : tourMode;
   const effectiveFollowedAgentId: string | null =
     !isDisconnected &&
@@ -406,6 +414,13 @@ export function HomepageShell(): ReactNode {
   const toggleFloatingMenusLabel = areFloatingMenusHidden
     ? t.homepage.showFloatingMenus
     : t.homepage.hideFloatingMenus;
+  const showAgentsMissingWarning =
+    Boolean(
+      snapshot &&
+        snapshot.connection.workspaceMounted &&
+        !snapshot.connection.agentsDirectoryFound &&
+        !isDisconnected,
+    ) && !isAgentsWarningDismissed;
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-mint_cream-500 text-dark_teal-100 dark:bg-dark_teal-100 dark:text-mint_cream-500">
@@ -423,6 +438,39 @@ export function HomepageShell(): ReactNode {
           onSelectServerRack={handleSelectServerRack}
         />
       </main>
+
+      {showAgentsMissingWarning && (
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-20 flex justify-center px-4 sm:top-5 sm:px-16 xl:top-6">
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-auto flex w-full max-w-md items-start gap-2.5 rounded-xl border border-amber-400/70 bg-amber-50/95 px-3.5 py-2.5 text-amber-950 shadow-md backdrop-blur-md dark:border-amber-500/50 dark:bg-amber-950/90 dark:text-amber-100"
+          >
+            <FontAwesomeIcon
+              icon={DASHBOARD_ICONS.errorTriangle}
+              aria-hidden="true"
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold leading-snug">
+                {t.homepage.agentsMissingWarning.title}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+                {t.homepage.agentsMissingWarning.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDismissAgentsWarning}
+              aria-label={t.homepage.agentsMissingWarning.dismissAriaLabel}
+              title={t.common.actions.close}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-amber-800 transition-colors hover:bg-amber-200/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:text-amber-200 dark:hover:bg-amber-800/60"
+            >
+              <FontAwesomeIcon icon={DASHBOARD_ICONS.close} className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="pointer-events-none fixed inset-4 z-10 flex flex-col justify-between gap-3 sm:inset-5 xl:inset-6">
         {!areFloatingMenusHidden && (

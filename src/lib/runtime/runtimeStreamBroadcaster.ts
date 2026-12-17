@@ -10,8 +10,6 @@ import { subscribeWorkspaceFolderChanges } from "./workspaceFolders";
 export const MAX_CONCURRENT_SSE_CONNECTIONS = 20;
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
-const RUNTIME_WATCH_DEBOUNCE_MS = 150;
-const INVALIDATION_COOLDOWN_MS = 100;
 const MAX_CONSECUTIVE_BACKPRESSURE = 3;
 
 const sseEncoder = new TextEncoder();
@@ -54,7 +52,8 @@ function encodeSseEvent(eventName: string, payload: unknown): Uint8Array {
  */
 function invalidateObservationOncePerBurst(): void {
   const nowMs = Date.now();
-  if (nowMs - lastInvalidationMs < INVALIDATION_COOLDOWN_MS) return;
+  const { invalidationCooldownMs } = getRuntimeConfig();
+  if (nowMs - lastInvalidationMs < invalidationCooldownMs) return;
   lastInvalidationMs = nowMs;
   invalidateRuntimeObservationCache();
 }
@@ -190,12 +189,13 @@ async function sendHeartbeat(): Promise<void> {
 function scheduleRuntimeChangeBroadcast(): void {
   if (subscribers.size === 0) return;
   if (runtimeWatchDebounceTimer) clearTimeout(runtimeWatchDebounceTimer);
+  const { watchDebounceMs } = getRuntimeConfig();
   runtimeWatchDebounceTimer = setTimeout(() => {
     runtimeWatchDebounceTimer = null;
     if (subscribers.size === 0) return;
     invalidateObservationOncePerBurst();
     void triggerBroadcast();
-  }, RUNTIME_WATCH_DEBOUNCE_MS);
+  }, watchDebounceMs);
 }
 
 /**

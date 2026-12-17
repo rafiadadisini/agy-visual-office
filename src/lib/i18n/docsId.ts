@@ -55,7 +55,7 @@ export const DOCS_ID: DocsDictionary = {
           id: "quick-start-installers",
           title: "Skrip Instalasi Interaktif (Linux, macOS, dan Windows)",
           paragraphs: [
-            "Direktori install/ menyediakan skrip penyiapan interaktif tanpa hak root yang mendeteksi direktori runtime ($HOME/.gemini/antigravity-cli pada Linux/macOS atau %USERPROFILE%\\.gemini\\antigravity-cli pada Windows), memvalidasi path workspace, membangkitkan hash scrypt kata sandi serta AUTH_SECRET, dan menulis file .env secara atomik dengan izin terbatas.",
+            "Direktori install/ menyediakan skrip penyiapan interaktif tanpa hak root yang mengatur default HOST_WORKSPACE_PATH ke <parent_dir>/dashboard, mendeteksi direktori runtime ($HOME/.gemini/antigravity-cli pada Linux/macOS atau %USERPROFILE%\\.gemini\\antigravity-cli pada Windows), mengatur default BIND_ADDRESS ke 127.0.0.1, memvalidasi path workspace, membangkitkan hash scrypt kata sandi serta AUTH_SECRET, dan menulis file .env secara atomik dengan izin terbatas.",
           ],
           items: [
             {
@@ -71,9 +71,9 @@ export const DOCS_ID: DocsDictionary = {
                 "Menjalankan install/install.ps1 dengan -NoProfile -ExecutionPolicy Bypass. Mendukung parameter -EnvFile <path>, -NoStart, -EnvOnly, dan -Help serta menerapkan NTFS ACL ketat pada file .env.",
             },
             {
-              label: "Pembatasan Keamanan",
+              label: "Pengaman Autentikasi Non-Localhost",
               detail:
-                "AUTH_ENABLED=false hanya diizinkan ketika BIND_ADDRESS menggunakan alamat localhost (127.0.0.1, localhost, atau ::1). Target .env berupa symlink ditolak.",
+                "Input AUTH_ENABLED dinormalisasi (trim dan huruf kecil, menerima true/1/y/yes atau false/0/n/no). Memilih AUTH_ENABLED=false pada BIND_ADDRESS non-localhost (selain 127.0.0.1, localhost, atau ::1) menampilkan peringatan keamanan dan meminta konfirmasi eksplisit [y/N]. Target .env berupa symlink atau reparse point ditolak.",
             },
           ],
           codeBlocks: [
@@ -95,8 +95,8 @@ export const DOCS_ID: DocsDictionary = {
           id: "quick-start-docker",
           title: "Deployment Docker Compose",
           paragraphs: [
-            "Docker Compose menjalankan kontainer sebagai pengguna non-root melalui pemetaan APP_UID dan APP_GID dengan hardening read_only: true pada filesystem root, cap_drop: [ALL], no-new-privileges:true, pids_limit: 128, cpus: 4, mem_limit: 2g, serta mount host read-only (:ro) untuk workspace dan runtime.",
-            "Direktori tulis sementara menggunakan tmpfs pada /tmp (128m) dan /app/.next/cache (64m). Healthcheck bawaan memeriksa http://127.0.0.1:8888/api/health setiap 30 detik.",
+            "Docker Compose menjalankan kontainer sebagai pengguna non-root melalui pemetaan APP_UID dan APP_GID dengan hardening read_only: true pada filesystem root, cap_drop: [ALL], no-new-privileges:true, batas sumber daya terkonfigurasi (DOCKER_CPUS default 2, DOCKER_MEM_LIMIT default 1536m, DOCKER_PIDS_LIMIT default 128), serta mount host read-only (:ro) untuk workspace (default ../dashboard) dan runtime.",
+            "Saat BIND_ADDRESS kosong, docker-compose.yaml menggunakan fallback 0.0.0.0 (sedangkan .env.example dan skrip instalasi menggunakan default 127.0.0.1). Direktori tulis sementara menggunakan tmpfs pada /tmp (128m) dan /app/.next/cache (64m). Healthcheck bawaan memeriksa http://127.0.0.1:8888/api/health setiap 30 detik.",
           ],
           codeBlocks: [
             {
@@ -309,7 +309,7 @@ export const DOCS_ID: DocsDictionary = {
       category: "architecture",
       title: "4. Generic Workspace Detection",
       summary:
-        "Mendeteksi daftar agent dari .agents/agents/ atau observasi runtime brain/* secara otomatis, mengklasifikasikan folder Rak Server, dan menyelesaikan zona waktu tampilan.",
+        "Mendeteksi daftar agent dari .agents/agents/ (menampilkan hanya agent utama beserta banner peringatan UI saat tidak ditemukan atau kosong), mengklasifikasikan folder Rak Server, dan menyelesaikan zona waktu tampilan.",
       sourceFiles: [
         "src/lib/runtime/agentDefinitions.ts",
         "src/lib/runtime/workspaceFolders.ts",
@@ -320,10 +320,10 @@ export const DOCS_ID: DocsDictionary = {
       subsections: [
         {
           id: "workspace-agent-detection",
-          title: "Deteksi Agent: .agents/agents/ vs Fallback brain/*",
+          title: "Deteksi Agent: .agents/agents/ dan Mode Primary-Agent-Only",
           paragraphs: [
-            "readAgentDefinitionsWithMeta memeriksa <WORKSPACE_MOUNT_PATH>/.agents/agents/*/agent.md serta file IDENTITY.md dan AGENTS.md di root workspace untuk coordinator-agent, dengan validasi realpath agar seluruh file tetap berada di dalam batas root workspace.",
-            "Apabila direktori .agents/agents/ tidak tersedia atau kosong, buildObservedAgentDefinitions menyusun definisi agent secara otomatis dari observasi runtime pada brain/* (agentActivities, ephemeralSubagents, dan delegationTree), memetakan coordinator-agent ke 'Main Agent' dan memformat pengenal slug menjadi label nama yang rapi.",
+            "readAgentDefinitionsWithMeta memeriksa <WORKSPACE_MOUNT_PATH>/.agents/agents/*/agent.md serta file IDENTITY.md dan AGENTS.md di root workspace untuk coordinator-agent, memvalidasi realpath agar seluruh file tetap berada di dalam batas root workspace, dan meneruskan status connection.agentsDirectoryFound.",
+            "Apabila direktori .agents/agents/ tidak tersedia atau kosong (agentsDirectoryFound === false), buildMainAgentOnlyDefinition hanya menghasilkan tepat satu definisi agent utama (coordinator-agent) dan UI menampilkan banner peringatan yang dapat ditutup sementara untuk menyarankan pemeriksaan konfigurasi HOST_WORKSPACE_PATH.",
           ],
           items: [
             {
@@ -332,9 +332,9 @@ export const DOCS_ID: DocsDictionary = {
                 "Mengelompokkan agent ke tier utama, orkestrator, pengawas, spesialis, atau otomatis berdasarkan metadata frontmatter (tier/category/kategori) atau kata kunci ID (coordinator, orkestrator/orchestrator, pengawas, memory/knowledge/glosarium).",
             },
             {
-              label: "Pembaruan Langsung & Debounce",
+              label: "Pembaruan Langsung & Cache Adaptif",
               detail:
-                "Menggunakan satu FSWatcher bersama (subscribeAgentDefinitionChanges) dengan debounce 120ms dan cache TTL (RUNTIME_CACHE_TTL_MS, default 2000ms).",
+                "Menggunakan satu FSWatcher bersama (subscribeAgentDefinitionChanges) dengan debounce 120ms dan cache TTL adaptif (RUNTIME_CACHE_TTL_MS: 4000ms low, 3000ms balanced, 2000ms high).",
             },
           ],
         },
@@ -401,33 +401,35 @@ export const DOCS_ID: DocsDictionary = {
         "src/app/api/auth/session/route.ts",
         "src/app/api/health/route.ts",
         "src/components/Sidebar.tsx",
+        "install/set-password.sh",
+        "install/set-password.ps1",
       ],
       subsections: [
         {
           id: "auth-config-scrypt",
-          title: "Konfigurasi Fail-Closed & Verifikasi scrypt",
+          title: "Konfigurasi Fail-Closed, Verifikasi scrypt, dan Rotasi Secret",
           paragraphs: [
             "Autentikasi aktif secara default kecuali AUTH_ENABLED=false. Saat aktif, getAuthConfig() mewajibkan AUTH_USERNAME terisi (default admin), AUTH_PASSWORD_HASH valid berformat scrypt$<saltHex>$<derivedHex> (salt >= 16 byte hex, kunci = 64 byte hex), serta AUTH_SECRET minimal 32 karakter.",
-            "Verifikasi kata sandi menggunakan crypto.scrypt Node.js (N=65536, r=8, p=1) dan crypto.timingSafeEqual. Perbandingan username menggunakan digest SHA-256 dan timingSafeEqual.",
+            "Verifikasi kata sandi menggunakan crypto.scrypt Node.js (N=65536, r=8, p=1) dan crypto.timingSafeEqual. Perbandingan username menggunakan digest SHA-256 dan timingSafeEqual. Menjalankan install/set-password.sh atau install/set-password.ps1 memperbarui kredensial secara atomik sekaligus merotasi AUTH_SECRET secara otomatis sehingga seluruh token sesi lama tidak berlaku.",
           ],
           codeBlocks: [
             {
               id: "cmd-auth-hash",
-              title: "Membuat hash kata sandi dan secret sesi",
+              title: "Membuat hash kata sandi dan merotasi secret sesi",
               language: "bash",
-              code: "# CLI interaktif (tidak pernah mengirim kata sandi via argumen CLI):\nnpm run auth:hash\n# Atau perbarui .env secara atomik dengan skrip kredensial:\n./install/set-password.sh",
+              code: "# CLI interaktif (tidak pernah mengirim kata sandi via argumen CLI):\nnpm run auth:hash\n# Atau perbarui .env secara atomik dan rotasi AUTH_SECRET:\n./install/set-password.sh",
             },
           ],
         },
         {
           id: "auth-cookie-ratelimit",
-          title: "Cookie Sesi HMAC-SHA256 & Pembatasan Laju Login",
+          title: "Cookie Sesi HMAC-SHA256, Pencabutan Sesi, & Pembatasan Laju Login",
           items: [
             {
-              label: "Format & Atribut Cookie",
+              label: "Format Cookie, jti, & expectedUsername",
               badge: "agy_session",
               detail:
-                "POST /api/auth/login menerbitkan cookie HttpOnly, SameSite=Lax, Path=/ yang ditandatangani dengan Web Crypto HMAC-SHA256 (<payloadBase64Url>.<signatureBase64Url>). Masa berlaku default 43200 detik (12 jam, dapat diatur via AUTH_SESSION_TTL_SECONDS).",
+                "POST /api/auth/login menerbitkan cookie HttpOnly, SameSite=Lax, Path=/ yang ditandatangani dengan Web Crypto HMAC-SHA256 (<payloadBase64Url>.<signatureBase64Url>) berisi u, UUID unik jti, iat, dan exp. Masa berlaku default 43200 detik (12 jam, dapat diatur via AUTH_SESSION_TTL_SECONDS). verifySessionToken memvalidasi tanda tangan, expectedUsername (kecocokan AUTH_USERNAME aktif), masa berlaku, serta daftar pencabutan jti in-memory (revokedSessionStore, batas 4096 entri dengan pembersihan otomatis).",
             },
             {
               label: "Flag Secure Cookie (TRUST_PROXY)",
@@ -435,10 +437,10 @@ export const DOCS_ID: DocsDictionary = {
                 "isHttpsRequest mengaktifkan Secure=true pada koneksi HTTPS. Header x-forwarded-proto hanya dipercaya ketika TRUST_PROXY=true.",
             },
             {
-              label: "Rate Limit Login (429)",
-              badge: "5 percobaan / 60 dtk",
+              label: "Rate Limit Dua Bucket & Konkurensi scrypt (429)",
+              badge: "5 / 60 dtk & 25 / 60 dtk",
               detail:
-                "checkLoginRateLimit dan recordLoginFailure memblokir sementara setelah 5 kegagalan dalam 60 detik dan mengembalikan HTTP 429 beserta header Retry-After. Pengenal klien bernilai 'direct' kecuali TRUST_PROXY=true (memakai IP tervalidasi dari x-forwarded-for atau x-real-ip).",
+                "POST /api/auth/login menerapkan bucket kombinasi IP+username (5 percobaan / 60 detik) serta bucket IP (25 percobaan / 60 detik saat pengenal klien bukan 'direct'). reserveLoginAttempt mereservasi slot percobaan secara sinkron sebelum verifikasi asinkron scrypt, sedangkan tryAcquireScryptSlot / releaseScryptSlot membatasi konkurensi scrypt hingga 1 per bucket dan 4 secara global (mengembalikan HTTP 429 dengan Retry-After). Pengenal klien bernilai 'direct' kecuali TRUST_PROXY=true (IP valid paling kanan pada x-forwarded-for atau x-real-ip tervalidasi).",
             },
           ],
         },
@@ -455,9 +457,9 @@ export const DOCS_ID: DocsDictionary = {
                 "/login, /login/*, /api/health, /api/auth, /api/auth/*, /_next/*, /icon.svg, dan /favicon.ico dikecualikan agar healthcheck kontainer dan halaman login tetap dapat diakses.",
             },
             {
-              label: "Tombol Logout di Sidebar",
+              label: "Tombol Logout & Pencabutan Token",
               detail:
-                "Sidebar memanggil GET /api/auth/session dan menampilkan tombol Logout hanya ketika authEnabled bernilai true. Menekan Logout mengirim POST /api/auth/logout (menghapus cookie agy_session dengan maxAge: 0) lalu mengarahkan ke /login.",
+                "Sidebar memanggil GET /api/auth/session dan menampilkan tombol Logout hanya ketika authEnabled bernilai true. Menekan Logout mengirim POST /api/auth/logout yang mencabut jti sesi aktif pada revokedSessionStore melalui revokeSessionToken, menghapus cookie agy_session dengan maxAge: 0, lalu mengarahkan ke /login.",
             },
           ],
         },
@@ -477,6 +479,7 @@ export const DOCS_ID: DocsDictionary = {
         "src/lib/runtime/format.ts",
         "src/lib/runtime/timezone.ts",
         "src/lib/runtime/runtimeConfig.ts",
+        "src/lib/three/scene/performanceProfile.ts",
       ],
       subsections: [
         {
@@ -488,7 +491,7 @@ export const DOCS_ID: DocsDictionary = {
             rows: [
               [
                 "BIND_ADDRESS",
-                "127.0.0.1",
+                "127.0.0.1 (.env.example & installer) / 0.0.0.0 (fallback docker-compose.yaml)",
                 "Alamat IP host yang diikat Docker Compose. Gunakan 127.0.0.1 untuk akses localhost; gunakan 0.0.0.0 hanya di belakang reverse proxy HTTPS.",
               ],
               [
@@ -508,7 +511,7 @@ export const DOCS_ID: DocsDictionary = {
               ],
               [
                 "HOST_WORKSPACE_PATH",
-                "./workspace",
+                "../dashboard (.env.example & docker-compose.yaml) / <parent_dir>/dashboard (installer)",
                 "Direktori workspace host yang dimount read-only (:ro) ke WORKSPACE_MOUNT_PATH pada Docker Compose.",
               ],
               [
@@ -560,21 +563,104 @@ export const DOCS_ID: DocsDictionary = {
           },
         },
         {
-          id: "env-tuning-table",
-          title: "Variabel Opsional Penyetelan Sesi & Runtime",
+          id: "env-docker-build-table",
+          title: "Variabel Build Docker & Batas Sumber Daya Kontainer",
           table: {
-            caption: "Variabel opsional yang didukung oleh src/lib/auth dan src/lib/runtime",
+            caption: "Argumen build dan batas sumber daya kontainer pada .env.example dan docker-compose.yaml",
             headers: ["Variabel", "Default", "Keterangan"],
             rows: [
+              [
+                "BUILD_WORKERS",
+                "1",
+                "Jumlah worker Next.js pada tahap kompilasi Docker image.",
+              ],
+              [
+                "BUILD_NODE_HEAP_MB",
+                "1536",
+                "Batas memori heap Node.js dalam megabyte pada tahap kompilasi Docker image.",
+              ],
+              [
+                "BUILD_NATIVE_THREADS",
+                "1",
+                "Jumlah thread native Rayon dan Tokio pada tahap kompilasi Docker image.",
+              ],
+              [
+                "BUILD_UV_THREADS",
+                "2",
+                "Ukuran thread pool libuv pada tahap kompilasi Docker image.",
+              ],
+              [
+                "DOCKER_CPUS",
+                "2",
+                "Batas alokasi CPU kontainer layanan saat runtime pada docker-compose.yaml.",
+              ],
+              [
+                "DOCKER_MEM_LIMIT",
+                "1536m",
+                "Batas alokasi memori RAM kontainer layanan saat runtime pada docker-compose.yaml.",
+              ],
+              [
+                "DOCKER_PIDS_LIMIT",
+                "128",
+                "Batas maksimum jumlah proses (PID) di dalam kontainer layanan.",
+              ],
+            ],
+          },
+        },
+        {
+          id: "env-tuning-table",
+          title: "Variabel Profil Performa Adaptif & Penyetelan Runtime",
+          paragraphs: [
+            "PERFORMANCE_PROFILE bernilai default auto dan memilih profil low (<= 2 CPU atau <= 4 GiB RAM), high (>= 8 CPU dan >= 16 GiB RAM), atau balanced (lainnya). Di sisi klien, src/lib/three/scene/performanceProfile.ts secara terpisah menyesuaikan perenderan WebGL ke tier low (30 FPS, dpr 1), balanced (45 FPS, dpr 1,5), atau high (60 FPS, MAX_PIXEL_RATIO) berdasarkan hardwareConcurrency, deviceMemory, dan deteksi software renderer.",
+          ],
+          table: {
+            caption: "Variabel profil performa adaptif dan penyetelan opsional pada src/lib/auth dan src/lib/runtime",
+            headers: ["Variabel", "Default", "Keterangan"],
+            rows: [
+              [
+                "PERFORMANCE_PROFILE",
+                "auto",
+                "Profil performa runtime adaptif: auto, low, balanced, atau high. Menentukan preset dasar polling, cache, debounce, dan konkurensi.",
+              ],
               [
                 "AUTH_SESSION_TTL_SECONDS",
                 "43200",
                 "Masa berlaku cookie sesi dalam detik (default 12 jam).",
               ],
               [
+                "RUNTIME_STREAM_INTERVAL_MS",
+                "4000 / 3000 / 2000 (low / balanced / high)",
+                "Interval pembaruan snapshot broadcast SSE dalam milidetik (alias: STREAM_INTERVAL_MS). Kosongkan untuk mengikuti profil aktif.",
+              ],
+              [
+                "RUNTIME_CACHE_TTL_MS",
+                "4000 / 3000 / 2000 (low / balanced / high)",
+                "Durasi cache TTL server (ms) untuk pembacaan folder, definisi agent, dan observasi (alias: OBSERVATION_CACHE_TTL_MS).",
+              ],
+              [
                 "RUNTIME_MAX_RECENT_BRAINS",
-                "24",
+                "12 / 20 / 24 (low / balanced / high)",
                 "Jumlah maksimum sesi brain/* terbaru yang dipindai per siklus observasi.",
+              ],
+              [
+                "RUNTIME_GIT_CACHE_TTL_MS",
+                "8000 / 6000 / 4000 (low / balanced / high)",
+                "Durasi cache pembacaan status repositori Git pada folder workspace dalam milidetik.",
+              ],
+              [
+                "RUNTIME_WATCH_DEBOUNCE_MS",
+                "400 / 250 / 150 (low / balanced / high)",
+                "Jeda debounce pemantauan perubahan file runtime dalam milidetik.",
+              ],
+              [
+                "RUNTIME_INVALIDATION_COOLDOWN_MS",
+                "300 / 200 / 100 (low / balanced / high)",
+                "Jeda cooldown antar-invalidasi cache berturut-turut dalam milidetik.",
+              ],
+              [
+                "RUNTIME_WORKSPACE_SCAN_CONCURRENCY",
+                "2 / 3 / 4 (low / balanced / high)",
+                "Batas maksimum pemindaian direktori workspace secara bersamaan per siklus.",
               ],
               [
                 "RUNTIME_MAX_LOG_ENTRIES",
@@ -592,19 +678,9 @@ export const DOCS_ID: DocsDictionary = {
                 "Rentang waktu (ms) untuk menentukan status agent aktif dan keterbaruan error.",
               ],
               [
-                "RUNTIME_CACHE_TTL_MS",
-                "2000",
-                "Durasi cache TTL server (ms) untuk pembacaan folder, definisi agent, dan observasi (alias: OBSERVATION_CACHE_TTL_MS).",
-              ],
-              [
                 "RUNTIME_MAX_FILE_CACHE",
                 "256",
                 "Batas maksimum entri file hasil parsing yang disimpan di cache memori.",
-              ],
-              [
-                "RUNTIME_STREAM_INTERVAL_MS",
-                "2000",
-                "Interval pembaruan snapshot broadcast SSE dalam milidetik (alias: STREAM_INTERVAL_MS).",
               ],
             ],
           },
@@ -651,8 +727,8 @@ export const DOCS_ID: DocsDictionary = {
               ],
               [
                 "HTTP 401 INVALID_CREDENTIALS atau HTTP 429 RATE_LIMITED",
-                "Username/kata sandi salah, atau terjadi 5 kali kegagalan login dalam 60 detik.",
-                "Tunggu selama durasi Retry-After (maksimal 60 detik), periksa AUTH_USERNAME, atau perbarui kredensial melalui install/set-password.sh (atau set-password.ps1).",
+                "Username/kata sandi salah, batas bucket IP+username (5 percobaan / 60 detik), batas bucket IP (25 percobaan / 60 detik), atau batas konkurensi scrypt (1 per bucket / 4 global).",
+                "Tunggu selama durasi Retry-After (1 detik untuk konkurensi, hingga 60 detik untuk rate limit), periksa AUTH_USERNAME, atau perbarui kredensial melalui install/set-password.sh (atau set-password.ps1) yang juga merotasi AUTH_SECRET.",
               ],
               [
                 "Error izin baca file host di dalam Docker",
