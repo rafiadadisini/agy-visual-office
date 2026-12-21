@@ -16,6 +16,38 @@ Key architectural and operational characteristics:
 - **Authentication Enabled by Default**: Access to dashboard views and runtime endpoints requires authentication (`AUTH_ENABLED=true` by default) unless explicitly disabled (`AUTH_ENABLED=false`, intended for localhost-only usage).
 - **Theming and Motion Accessibility**: Built with a five-color design palette defined in `src/lib/themeColors.ts` and `tailwind.config.ts`, Light and Dark modes (`ThemeProvider`), and `@media (prefers-reduced-motion: reduce)` rules in `src/app/globals.css`.
 
+## Screenshots
+
+### Full Office Overview
+
+![Full 3D virtual office overview displaying the Server Area, Working Area, Corridor, Lounge Area, Outdoor Area, and four-corner floating menus](screenshots/Screenshot%20from%202026-12-21%2009-24-24.png)
+
+Full 3D virtual office overview displaying the Server Area, Working Area, Corridor, Lounge Area, Outdoor Area, and four-corner floating menus.
+
+### Working Area and LED Wallboard
+
+![Working Area view showing the North wall LED wallboard, active coordinator-agent workstation, and user feedback waiting status](screenshots/Screenshot%20from%202026-12-21%2009-26-34.png)
+
+Working Area view showing the North wall LED wallboard, active coordinator-agent workstation, and user feedback waiting status.
+
+### Lounge Area and Viewport Controls
+
+![Lounge Area view showing idle agents, the top-right telemetry notification banner, and bottom viewport controls](screenshots/Screenshot%20from%202026-12-21%2009-27-30.png)
+
+Lounge Area view showing idle agents, the top-right telemetry notification banner, and bottom viewport controls.
+
+### Server Area Close-Up
+
+![Server Area close-up displaying dynamic workspace folder racks with Git branch and status labels alongside the Working Area](screenshots/Screenshot%20from%202026-12-21%2009-34-20.png)
+
+Server Area close-up displaying dynamic workspace folder racks with Git branch and status labels alongside the Working Area.
+
+### Active Agents in Working Area
+
+![Full 3D virtual office overview with multiple active agents operating inside the Working Area](screenshots/Screenshot%20from%202026-12-21%2009-34-34.png)
+
+Full 3D virtual office overview with multiple active agents operating inside the Working Area.
+
 ## Prerequisites
 
 - **Docker Compose Mode (Primary)**: Docker Engine with the Docker Compose plugin (`docker compose version`), user-space execution without root or administrator privileges, and read access to `HOST_WORKSPACE_PATH` and `HOST_RUNTIME_PATH` (on Linux, `APP_UID` and `APP_GID` default to `1000` and should match the host directory owner).
